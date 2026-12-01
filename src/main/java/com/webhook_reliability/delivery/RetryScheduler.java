@@ -92,7 +92,7 @@ public class RetryScheduler {
         Event event = eventOpt.get();
         String messageValue = serializeMessage(event);
 
-        kafkaTemplate.send(topic, event.sourceId().toString(), messageValue)
+        kafkaTemplate.send(topic, event.tenantId().toString(), messageValue)
             .get();  // Wait for ack
 
         log.debug("Re-published event {} for retry attempt {}", event.id(), delivery.attemptCount() + 1);
@@ -101,7 +101,7 @@ public class RetryScheduler {
     private String serializeMessage(Event event) throws JsonProcessingException {
         DeliveryMessage message = new DeliveryMessage(
             event.id(),
-            event.sourceId(),
+            event.tenantId(),
             event.body()
         );
         return objectMapper.writeValueAsString(message);

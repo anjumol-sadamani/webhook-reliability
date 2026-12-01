@@ -6,7 +6,7 @@ import java.util.UUID;
 public record DeadLetter(
     UUID id,
     UUID eventId,           // NULL if deserialization failed
-    String reason,          // DESERIALIZATION, MAX_RETRIES_EXCEEDED, SOURCE_NOT_FOUND
+    String reason,          // DESERIALIZATION, MAX_RETRIES_EXCEEDED, TENANT_NOT_FOUND
     String topic,
     Integer partitionNum,
     Long offsetNum,
@@ -34,12 +34,12 @@ public record DeadLetter(
         );
     }
 
-    public static DeadLetter forSourceNotFound(
+    public static DeadLetter forTenantNotFound(
             UUID eventId, String topic, int partition, long offset) {
         return new DeadLetter(
-            null, eventId, "SOURCE_NOT_FOUND",
+            null, eventId, "TENANT_NOT_FOUND",
             topic, partition, offset,
-            null, null, "Source not found", 0, null
+            null, null, "Tenant not found", 0, null
         );
     }
 

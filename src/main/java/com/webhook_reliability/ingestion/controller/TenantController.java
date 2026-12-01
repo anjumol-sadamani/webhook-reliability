@@ -1,9 +1,9 @@
 package com.webhook_reliability.ingestion.controller;
 
-import com.webhook_reliability.common.entity.Source;
-import com.webhook_reliability.ingestion.dto.CreateSourceRequest;
-import com.webhook_reliability.ingestion.dto.CreateSourceResponse;
-import com.webhook_reliability.ingestion.service.SourceService;
+import com.webhook_reliability.common.entity.Tenant;
+import com.webhook_reliability.ingestion.dto.CreateTenantRequest;
+import com.webhook_reliability.ingestion.dto.CreateTenantResponse;
+import com.webhook_reliability.ingestion.service.TenantService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -15,27 +15,27 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 
 @RestController
-@RequestMapping("/api/v1/sources")
-public class SourceController {
+@RequestMapping("/api/v1/tenants")
+public class TenantController {
 
-    private final SourceService sourceService;
+    private final TenantService tenantService;
 
-    public SourceController(SourceService sourceService) {
-        this.sourceService = sourceService;
+    public TenantController(TenantService tenantService) {
+        this.tenantService = tenantService;
     }
 
-    @PostMapping
-    public ResponseEntity<CreateSourceResponse> create(
-            @Valid @RequestBody CreateSourceRequest request,
+    @PostMapping("/register")
+    public ResponseEntity<CreateTenantResponse> register(
+            @Valid @RequestBody CreateTenantRequest request,
             HttpServletRequest httpRequest) {
-        Source source = sourceService.create(request);
+        Tenant tenant = tenantService.create(request);
 
         String baseUrl = getBaseUrl(httpRequest);
-        String webhookUrl = baseUrl + "/api/v1/events/" + source.id();
+        String ingestionUrl = baseUrl + "/api/v1/events/" + tenant.id();
 
-        CreateSourceResponse response = new CreateSourceResponse(source.id(), webhookUrl);
+        CreateTenantResponse response = new CreateTenantResponse(tenant.id(), ingestionUrl);
         return ResponseEntity
-            .created(URI.create("/api/v1/sources/" + source.id()))
+            .created(URI.create("/api/v1/tenants/" + tenant.id()))
             .body(response);
     }
 

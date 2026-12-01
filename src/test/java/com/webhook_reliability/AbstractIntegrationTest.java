@@ -74,28 +74,28 @@ public abstract class AbstractIntegrationTest {
         jdbc.sql("DELETE FROM dead_letters").update();
         jdbc.sql("DELETE FROM deliveries").update();
         jdbc.sql("DELETE FROM events").update();
-        jdbc.sql("DELETE FROM sources").update();
+        jdbc.sql("DELETE FROM tenants").update();
     }
 
-    protected UUID createSource() throws Exception {
+    protected UUID createTenant() throws Exception {
         String requestBody = """
             {
-                "name": "test-source",
-                "eventIdSource": "BODY",
-                "eventIdPath": "$.id",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "test-tenant",
+                "idempotencyKeyFrom": "BODY",
+                "idempotencyKeyPath": "$.id",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         ResponseEntity<String> response = restClient.post()
-            .uri("/api/v1/sources")
+            .uri("/api/v1/tenants/register")
             .contentType(MediaType.APPLICATION_JSON)
             .body(requestBody)
             .retrieve()
             .toEntity(String.class);
 
         JsonNode json = objectMapper.readTree(response.getBody());
-        return UUID.fromString(json.get("sourceId").asText());
+        return UUID.fromString(json.get("tenantId").asText());
     }
 
     protected Consumer<String, String> createKafkaConsumer() {

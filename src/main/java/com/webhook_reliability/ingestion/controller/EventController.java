@@ -22,12 +22,12 @@ public class EventController {
         this.ingestionService = ingestionService;
     }
 
-    @PostMapping("/{sourceId}")
+    @PostMapping("/{tenantId}")
     public ResponseEntity<Void> ingest(
-            @PathVariable UUID sourceId,
+            @PathVariable UUID tenantId,
             @RequestHeader HttpHeaders headers,
             @RequestBody String rawBody) {
-        ingestionService.ingest(sourceId, rawBody, headers);
+        ingestionService.ingest(tenantId, rawBody, headers);
         return ResponseEntity.accepted().build();
     }
 }

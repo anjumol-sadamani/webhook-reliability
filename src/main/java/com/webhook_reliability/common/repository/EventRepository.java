@@ -19,7 +19,7 @@ public class EventRepository {
         Timestamp publishedAt = rs.getTimestamp("published_at");
         return new Event(
             rs.getObject("id", UUID.class),
-            rs.getObject("source_id", UUID.class),
+            rs.getObject("tenant_id", UUID.class),
             rs.getString("idempotency_key"),
             rs.getString("body"),
             publishedAt != null ? publishedAt.toInstant() : null,
@@ -37,17 +37,17 @@ public class EventRepository {
      */
     public Event save(Event event) {
         jdbc.sql("""
-            INSERT INTO events (source_id, idempotency_key, body)
-            VALUES (:sourceId, :idempotencyKey, :body::jsonb)
-            ON CONFLICT (source_id, idempotency_key) DO NOTHING
+            INSERT INTO events (tenant_id, idempotency_key, body)
+            VALUES (:tenantId, :idempotencyKey, :body::jsonb)
+            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
             """)
-            .param("sourceId", event.sourceId())
+            .param("tenantId", event.tenantId())
             .param("idempotencyKey", event.idempotencyKey())
             .param("body", event.body())
             .update();
 
         // Return the row (either newly inserted or existing)
-        return findBySourceIdAndIdempotencyKey(event.sourceId(), event.idempotencyKey())
+        return findByTenantIdAndIdempotencyKey(event.tenantId(), event.idempotencyKey())
             .orElseThrow(() -> new IllegalStateException("Event should exist after insert"));
     }
 
@@ -58,9 +58,9 @@ public class EventRepository {
             .optional();
     }
 
-    public Optional<Event> findBySourceIdAndIdempotencyKey(UUID sourceId, String idempotencyKey) {
-        return jdbc.sql("SELECT * FROM events WHERE source_id = :sourceId AND idempotency_key = :idempotencyKey")
-            .param("sourceId", sourceId)
+    public Optional<Event> findByTenantIdAndIdempotencyKey(UUID tenantId, String idempotencyKey) {
+        return jdbc.sql("SELECT * FROM events WHERE tenant_id = :tenantId AND idempotency_key = :idempotencyKey")
+            .param("tenantId", tenantId)
             .param("idempotencyKey", idempotencyKey)
             .query(ROW_MAPPER)
             .optional();

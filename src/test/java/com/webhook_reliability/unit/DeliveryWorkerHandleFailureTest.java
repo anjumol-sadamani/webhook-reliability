@@ -3,11 +3,11 @@ package com.webhook_reliability.unit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.webhook_reliability.common.entity.DeadLetter;
 import com.webhook_reliability.common.entity.Delivery;
-import com.webhook_reliability.common.entity.KeySource;
-import com.webhook_reliability.common.entity.Source;
+import com.webhook_reliability.common.entity.IdempotencyKeyFrom;
+import com.webhook_reliability.common.entity.Tenant;
 import com.webhook_reliability.common.repository.DeadLetterRepository;
 import com.webhook_reliability.common.repository.DeliveryRepository;
-import com.webhook_reliability.common.repository.SourceRepository;
+import com.webhook_reliability.common.repository.TenantRepository;
 import com.webhook_reliability.delivery.BackoffCalculator;
 import com.webhook_reliability.delivery.DeliveryResult;
 import com.webhook_reliability.delivery.DeliveryWorker;
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
 class DeliveryWorkerHandleFailureTest {
 
     @Mock
-    private SourceRepository sourceRepository;
+    private TenantRepository tenantRepository;
 
     @Mock
     private DeliveryRepository deliveryRepository;
@@ -64,16 +64,16 @@ class DeliveryWorkerHandleFailureTest {
     private DeliveryWorker deliveryWorker;
 
     private static final UUID EVENT_ID = UUID.randomUUID();
-    private static final UUID SOURCE_ID = UUID.randomUUID();
+    private static final UUID TENANT_ID = UUID.randomUUID();
     private static final UUID DELIVERY_ID = UUID.randomUUID();
-    private static final String DESTINATION_URL = "https://example.com/webhook";
+    private static final String WEBHOOK_URL = "https://example.com/webhook";
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
         deliveryWorker = new DeliveryWorker(
             objectMapper,
-            sourceRepository,
+            tenantRepository,
             deliveryRepository,
             deadLetterRepository,
             webhookClient,
@@ -219,8 +219,8 @@ class DeliveryWorkerHandleFailureTest {
     }
 
     private void setupSuccessfulMessageParsing(int attemptCount) {
-        Source source = new Source(SOURCE_ID, "test-source", KeySource.BODY, "$.id", DESTINATION_URL, null);
-        when(sourceRepository.findById(SOURCE_ID)).thenReturn(Optional.of(source));
+        Tenant tenant = new Tenant(TENANT_ID, "test-tenant", IdempotencyKeyFrom.BODY, "$.id", WEBHOOK_URL, null);
+        when(tenantRepository.findById(TENANT_ID)).thenReturn(Optional.of(tenant));
 
         Delivery delivery = new Delivery(
             DELIVERY_ID, EVENT_ID, Instant.now(), attemptCount,
@@ -231,9 +231,9 @@ class DeliveryWorkerHandleFailureTest {
 
     private ConsumerRecord<String, String> createRecord() {
         String messageJson = String.format(
-            "{\"eventId\":\"%s\",\"sourceId\":\"%s\",\"body\":\"{}\"}",
-            EVENT_ID, SOURCE_ID
+            "{\"eventId\":\"%s\",\"tenantId\":\"%s\",\"body\":\"{}\"}",
+            EVENT_ID, TENANT_ID
         );
-        return new ConsumerRecord<>("webhook-events", 0, 0L, SOURCE_ID.toString(), messageJson);
+        return new ConsumerRecord<>("webhook-events", 0, 0L, TENANT_ID.toString(), messageJson);
     }
 }

@@ -12,21 +12,21 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class SourceApiTest extends AbstractIntegrationTest {
+class TenantApiTest extends AbstractIntegrationTest {
 
     @Test
-    void postSourcesCreatesSource() throws Exception {
+    void registerTenantCreatesTenant() throws Exception {
         String requestBody = """
             {
-                "name": "my-webhook",
-                "eventIdSource": "BODY",
-                "eventIdPath": "$.id",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "my-webhook",
+                "idempotencyKeyFrom": "BODY",
+                "idempotencyKeyPath": "$.id",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         ResponseEntity<String> response = restClient.post()
-            .uri("/api/v1/sources")
+            .uri("/api/v1/tenants/register")
             .contentType(MediaType.APPLICATION_JSON)
             .body(requestBody)
             .retrieve()
@@ -36,31 +36,31 @@ class SourceApiTest extends AbstractIntegrationTest {
         assertThat(response.getHeaders().getLocation()).isNotNull();
 
         JsonNode json = objectMapper.readTree(response.getBody());
-        assertThat(json.has("sourceId")).isTrue();
-        assertThat(json.has("webhookUrl")).isTrue();
+        assertThat(json.has("tenantId")).isTrue();
+        assertThat(json.has("ingestionUrl")).isTrue();
 
-        UUID sourceId = UUID.fromString(json.get("sourceId").asText());
+        UUID tenantId = UUID.fromString(json.get("tenantId").asText());
 
-        // Verify source was persisted in DB
-        Integer count = jdbc.sql("SELECT COUNT(*) FROM sources WHERE id = :id")
-            .param("id", sourceId)
+        // Verify tenant was persisted in DB
+        Integer count = jdbc.sql("SELECT COUNT(*) FROM tenants WHERE id = :id")
+            .param("id", tenantId)
             .query(Integer.class)
             .single();
         assertThat(count).isEqualTo(1);
     }
 
     @Test
-    void postSourcesWithMissingNameReturns400() {
+    void registerTenantWithMissingNameReturns400() {
         String requestBody = """
             {
-                "eventIdSource": "BODY",
-                "eventIdPath": "$.id",
-                "destinationUrl": "https://example.com/webhook"
+                "idempotencyKeyFrom": "BODY",
+                "idempotencyKeyPath": "$.id",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/sources")
+                .uri("/api/v1/tenants/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
                 .retrieve()
@@ -69,17 +69,17 @@ class SourceApiTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void postSourcesWithMissingEventIdSourceReturns400() {
+    void registerTenantWithMissingIdempotencyKeyFromReturns400() {
         String requestBody = """
             {
-                "name": "my-webhook",
-                "eventIdPath": "$.id",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "my-webhook",
+                "idempotencyKeyPath": "$.id",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/sources")
+                .uri("/api/v1/tenants/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
                 .retrieve()
@@ -88,18 +88,18 @@ class SourceApiTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void postSourcesWithInvalidEventIdSourceReturns400() {
+    void registerTenantWithInvalidIdempotencyKeyFromReturns400() {
         String requestBody = """
             {
-                "name": "my-webhook",
-                "eventIdSource": "INVALID_VALUE",
-                "eventIdPath": "$.id",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "my-webhook",
+                "idempotencyKeyFrom": "INVALID_VALUE",
+                "idempotencyKeyPath": "$.id",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/sources")
+                .uri("/api/v1/tenants/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
                 .retrieve()
@@ -108,18 +108,18 @@ class SourceApiTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void postSourcesWithHeaderModeCreatesSource() throws Exception {
+    void registerTenantWithHeaderModeCreatesTenant() throws Exception {
         String requestBody = """
             {
-                "name": "header-mode-source",
-                "eventIdSource": "HEADER",
-                "eventIdPath": "X-Idempotency-Key",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "header-mode-tenant",
+                "idempotencyKeyFrom": "HEADER",
+                "idempotencyKeyPath": "X-Idempotency-Key",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
         ResponseEntity<String> response = restClient.post()
-            .uri("/api/v1/sources")
+            .uri("/api/v1/tenants/register")
             .contentType(MediaType.APPLICATION_JSON)
             .body(requestBody)
             .retrieve()
@@ -128,13 +128,13 @@ class SourceApiTest extends AbstractIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
 
         JsonNode json = objectMapper.readTree(response.getBody());
-        UUID sourceId = UUID.fromString(json.get("sourceId").asText());
+        UUID tenantId = UUID.fromString(json.get("tenantId").asText());
 
-        // Verify source was persisted with HEADER mode
-        String eventIdSource = jdbc.sql("SELECT event_id_source FROM sources WHERE id = :id")
-            .param("id", sourceId)
+        // Verify tenant was persisted with HEADER mode
+        String idempotencyKeyFrom = jdbc.sql("SELECT idempotency_key_from FROM tenants WHERE id = :id")
+            .param("id", tenantId)
             .query(String.class)
             .single();
-        assertThat(eventIdSource).isEqualTo("HEADER");
+        assertThat(idempotencyKeyFrom).isEqualTo("HEADER");
     }
 }

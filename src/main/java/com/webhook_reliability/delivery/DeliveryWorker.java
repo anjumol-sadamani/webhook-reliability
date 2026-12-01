@@ -4,10 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.webhook_reliability.common.entity.DeadLetter;
 import com.webhook_reliability.common.entity.Delivery;
-import com.webhook_reliability.common.entity.Source;
+import com.webhook_reliability.common.entity.Tenant;
 import com.webhook_reliability.common.repository.DeadLetterRepository;
 import com.webhook_reliability.common.repository.DeliveryRepository;
-import com.webhook_reliability.common.repository.SourceRepository;
+import com.webhook_reliability.common.repository.TenantRepository;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +23,7 @@ import java.util.UUID;
  * Kafka consumer that delivers webhooks to tenant endpoints.
  *
  * Consumes messages from the webhook-events topic, calls the tenant's
- * destination URL, and updates the delivery status in the database.
+ * webhook URL, and updates the delivery status in the database.
  * Uses manual offset commit per ADR-0001.
  */
 @Service
@@ -32,7 +32,7 @@ public class DeliveryWorker {
     private static final Logger log = LoggerFactory.getLogger(DeliveryWorker.class);
 
     private final ObjectMapper objectMapper;
-    private final SourceRepository sourceRepository;
+    private final TenantRepository tenantRepository;
     private final DeliveryRepository deliveryRepository;
     private final DeadLetterRepository deadLetterRepository;
     private final WebhookClient webhookClient;
@@ -40,13 +40,13 @@ public class DeliveryWorker {
 
     public DeliveryWorker(
             ObjectMapper objectMapper,
-            SourceRepository sourceRepository,
+            TenantRepository tenantRepository,
             DeliveryRepository deliveryRepository,
             DeadLetterRepository deadLetterRepository,
             WebhookClient webhookClient,
             TransactionTemplate transactionTemplate) {
         this.objectMapper = objectMapper;
-        this.sourceRepository = sourceRepository;
+        this.tenantRepository = tenantRepository;
         this.deliveryRepository = deliveryRepository;
         this.deadLetterRepository = deadLetterRepository;
         this.webhookClient = webhookClient;
@@ -85,18 +85,18 @@ public class DeliveryWorker {
 
     private void processDelivery(DeliveryMessage message, ConsumerRecord<String, String> record) {
         UUID eventId = message.eventId();
-        UUID sourceId = message.sourceId();
+        UUID tenantId = message.tenantId();
 
-        // Look up source to get destination URL
-        Optional<Source> sourceOpt = sourceRepository.findById(sourceId);
-        if (sourceOpt.isEmpty()) {
-            deadLetterRepository.save(DeadLetter.forSourceNotFound(
+        // Look up tenant to get webhook URL
+        Optional<Tenant> tenantOpt = tenantRepository.findById(tenantId);
+        if (tenantOpt.isEmpty()) {
+            deadLetterRepository.save(DeadLetter.forTenantNotFound(
                 eventId, record.topic(), record.partition(), record.offset()
             ));
-            log.error("Source {} not found for event {}, dead-lettered", sourceId, eventId);
+            log.error("Tenant {} not found for event {}, dead-lettered", tenantId, eventId);
             return;
         }
-        Source source = sourceOpt.get();
+        Tenant tenant = tenantOpt.get();
 
         // Find or create delivery record
         Delivery delivery = deliveryRepository.findByEventId(eventId)
@@ -116,7 +116,7 @@ public class DeliveryWorker {
 
         // Attempt delivery
         DeliveryResult result = webhookClient.send(
-            source.destinationUrl(),
+            tenant.webhookUrl(),
             eventId,  // webhook-id header for tenant idempotency
             message.body()
         );
@@ -124,7 +124,7 @@ public class DeliveryWorker {
         // Update delivery status based on result
         if (result.success()) {
             deliveryRepository.markDelivered(delivery.id(), result.statusCode());
-            log.info("Successfully delivered event {} to {}", eventId, source.destinationUrl());
+            log.info("Successfully delivered event {} to {}", eventId, tenant.webhookUrl());
         } else {
             handleFailure(delivery, result);
         }

@@ -2,10 +2,10 @@ package com.webhook_reliability.unit;
 
 import com.jayway.jsonpath.PathNotFoundException;
 import com.webhook_reliability.common.entity.Event;
-import com.webhook_reliability.common.entity.KeySource;
-import com.webhook_reliability.common.entity.Source;
+import com.webhook_reliability.common.entity.IdempotencyKeyFrom;
+import com.webhook_reliability.common.entity.Tenant;
 import com.webhook_reliability.common.repository.EventRepository;
-import com.webhook_reliability.common.repository.SourceRepository;
+import com.webhook_reliability.common.repository.TenantRepository;
 import com.webhook_reliability.ingestion.service.IngestionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,28 +32,28 @@ class IdempotencyKeyExtractionTest {
     private EventRepository eventRepository;
 
     @Mock
-    private SourceRepository sourceRepository;
+    private TenantRepository tenantRepository;
 
     private IngestionService ingestionService;
 
     @BeforeEach
     void setUp() {
-        ingestionService = new IngestionService(eventRepository, sourceRepository);
+        ingestionService = new IngestionService(eventRepository, tenantRepository);
     }
 
     @Test
     void extractsKeyFromBodyUsingJsonPath() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.BODY, "$.id");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(eventRepository.findBySourceIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.BODY, "$.id");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
+        when(eventRepository.findByTenantIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
         when(eventRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         String body = """
             {"id": "abc-123", "type": "order.created"}
             """;
 
-        ingestionService.ingest(sourceId, body, new HttpHeaders());
+        ingestionService.ingest(tenantId, body, new HttpHeaders());
 
         ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
         verify(eventRepository).save(eventCaptor.capture());
@@ -62,17 +62,17 @@ class IdempotencyKeyExtractionTest {
 
     @Test
     void extractsKeyFromNestedJsonPath() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.BODY, "$.data.eventId");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(eventRepository.findBySourceIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.BODY, "$.data.eventId");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
+        when(eventRepository.findByTenantIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
         when(eventRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         String body = """
             {"data": {"eventId": "nested-xyz"}, "type": "test"}
             """;
 
-        ingestionService.ingest(sourceId, body, new HttpHeaders());
+        ingestionService.ingest(tenantId, body, new HttpHeaders());
 
         ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
         verify(eventRepository).save(eventCaptor.capture());
@@ -81,16 +81,16 @@ class IdempotencyKeyExtractionTest {
 
     @Test
     void extractsKeyFromHeader() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.HEADER, "X-Idempotency-Key");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(eventRepository.findBySourceIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.HEADER, "X-Idempotency-Key");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
+        when(eventRepository.findByTenantIdAndIdempotencyKey(any(), any())).thenReturn(Optional.empty());
         when(eventRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-Idempotency-Key", "header-value-456");
 
-        ingestionService.ingest(sourceId, "{}", headers);
+        ingestionService.ingest(tenantId, "{}", headers);
 
         ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
         verify(eventRepository).save(eventCaptor.capture());
@@ -99,56 +99,56 @@ class IdempotencyKeyExtractionTest {
 
     @Test
     void throwsWhenHeaderMissing() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.HEADER, "X-Idempotency-Key");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.HEADER, "X-Idempotency-Key");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
 
-        assertThatThrownBy(() -> ingestionService.ingest(sourceId, "{}", new HttpHeaders()))
+        assertThatThrownBy(() -> ingestionService.ingest(tenantId, "{}", new HttpHeaders()))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Missing required header: X-Idempotency-Key");
     }
 
     @Test
     void throwsWhenHeaderBlank() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.HEADER, "X-Idempotency-Key");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.HEADER, "X-Idempotency-Key");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
 
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-Idempotency-Key", "   ");
 
-        assertThatThrownBy(() -> ingestionService.ingest(sourceId, "{}", headers))
+        assertThatThrownBy(() -> ingestionService.ingest(tenantId, "{}", headers))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Missing required header: X-Idempotency-Key");
     }
 
     @Test
     void throwsWhenJsonPathNotFound() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.BODY, "$.missing");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.BODY, "$.missing");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
 
         String body = """
             {"id": "abc", "type": "test"}
             """;
 
-        assertThatThrownBy(() -> ingestionService.ingest(sourceId, body, new HttpHeaders()))
+        assertThatThrownBy(() -> ingestionService.ingest(tenantId, body, new HttpHeaders()))
             .isInstanceOf(PathNotFoundException.class);
     }
 
     @Test
     void throwsWhenJsonMalformed() {
-        UUID sourceId = UUID.randomUUID();
-        Source source = createSource(sourceId, KeySource.BODY, "$.id");
-        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = createTenant(tenantId, IdempotencyKeyFrom.BODY, "$.id");
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
 
         String body = "{invalid json";
 
-        assertThatThrownBy(() -> ingestionService.ingest(sourceId, body, new HttpHeaders()))
+        assertThatThrownBy(() -> ingestionService.ingest(tenantId, body, new HttpHeaders()))
             .isInstanceOf(Exception.class); // JsonPath throws various exceptions for malformed JSON
     }
 
-    private Source createSource(UUID id, KeySource keySource, String eventIdPath) {
-        return new Source(id, "test-source", keySource, eventIdPath, "https://example.com/webhook", null);
+    private Tenant createTenant(UUID id, IdempotencyKeyFrom idempotencyKeyFrom, String idempotencyKeyPath) {
+        return new Tenant(id, "test-tenant", idempotencyKeyFrom, idempotencyKeyPath, "https://example.com/webhook", null);
     }
 }

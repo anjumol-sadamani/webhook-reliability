@@ -8,7 +8,7 @@ import java.util.UUID;
  */
 public record DeliveryMessage(
     UUID eventId,
-    UUID sourceId,
+    UUID tenantId,
     String body
 ) {
 }

@@ -55,7 +55,7 @@ public class OutboxPublisher {
         for (Event event : events) {
             try {
                 String messageValue = serializeMessage(event);
-                kafkaTemplate.send(topic, event.sourceId().toString(), messageValue)
+                kafkaTemplate.send(topic, event.tenantId().toString(), messageValue)
                     .get();  // Wait for ack
                 eventRepository.markPublished(event.id());
                 log.debug("Published event {} to topic {}", event.id(), topic);
@@ -73,7 +73,7 @@ public class OutboxPublisher {
     private String serializeMessage(Event event) throws JsonProcessingException {
         DeliveryMessage message = new DeliveryMessage(
             event.id(),
-            event.sourceId(),
+            event.tenantId(),
             event.body()
         );
         return objectMapper.writeValueAsString(message);

@@ -5,13 +5,13 @@ import java.util.UUID;
 
 public record Event(
     UUID id,
-    UUID sourceId,
+    UUID tenantId,
     String idempotencyKey,
     String body,         // JSONB stored as String
     Instant publishedAt, // null until published to Kafka
     Instant createdAt
 ) {
-    public static Event create(UUID sourceId, String idempotencyKey, String body) {
-        return new Event(null, sourceId, idempotencyKey, body, null, null);
+    public static Event create(UUID tenantId, String idempotencyKey, String body) {
+        return new Event(null, tenantId, idempotencyKey, body, null, null);
     }
 }

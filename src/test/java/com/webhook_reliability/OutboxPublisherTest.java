@@ -32,7 +32,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
     @Test
     void publishPendingEventsSendsToKafkaAndMarksPublished() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         String eventBody = """
             {
@@ -43,14 +43,14 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
             """;
 
         restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
             .toEntity(Void.class);
 
         // Verify event is initially unpublished
-        Optional<Event> beforePublish = eventRepository.findBySourceIdAndIdempotencyKey(sourceId, "outbox-test-event");
+        Optional<Event> beforePublish = eventRepository.findByTenantIdAndIdempotencyKey(tenantId, "outbox-test-event");
         assertThat(beforePublish).isPresent();
         assertThat(beforePublish.get().publishedAt()).isNull();
 
@@ -64,7 +64,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
         outboxPublisher.publishPendingEvents();
 
         // Verify event is now marked as published in DB
-        Optional<Event> afterPublish = eventRepository.findBySourceIdAndIdempotencyKey(sourceId, "outbox-test-event");
+        Optional<Event> afterPublish = eventRepository.findByTenantIdAndIdempotencyKey(tenantId, "outbox-test-event");
         assertThat(afterPublish).isPresent();
         assertThat(afterPublish.get().publishedAt()).isNotNull();
 
@@ -87,7 +87,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
         // Verify message structure
         JsonNode message = foundMessage.get();
         assertThat(message.has("eventId")).isTrue();
-        assertThat(message.has("sourceId")).isTrue();
+        assertThat(message.has("tenantId")).isTrue();
         assertThat(message.has("body")).isTrue();
 
         consumer.close();
@@ -95,7 +95,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
     @Test
     void publishRespectsConfiguredBatchSize() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         // Create 5 events
         for (int i = 1; i <= 5; i++) {
@@ -107,7 +107,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
                 """, i);
 
             restClient.post()
-                .uri("/api/v1/events/" + sourceId)
+                .uri("/api/v1/events/" + tenantId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(eventBody)
                 .retrieve()
@@ -122,8 +122,8 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
             // First publish call - should only publish 2
             outboxPublisher.publishPendingEvents();
 
-            Integer publishedCount = jdbc.sql("SELECT COUNT(*) FROM events WHERE source_id = :sourceId AND published_at IS NOT NULL")
-                .param("sourceId", sourceId)
+            Integer publishedCount = jdbc.sql("SELECT COUNT(*) FROM events WHERE tenant_id = :tenantId AND published_at IS NOT NULL")
+                .param("tenantId", tenantId)
                 .query(Integer.class)
                 .single();
             assertThat(publishedCount).isEqualTo(2);
@@ -131,8 +131,8 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
             // Second publish call - should publish 2 more
             outboxPublisher.publishPendingEvents();
 
-            publishedCount = jdbc.sql("SELECT COUNT(*) FROM events WHERE source_id = :sourceId AND published_at IS NOT NULL")
-                .param("sourceId", sourceId)
+            publishedCount = jdbc.sql("SELECT COUNT(*) FROM events WHERE tenant_id = :tenantId AND published_at IS NOT NULL")
+                .param("tenantId", tenantId)
                 .query(Integer.class)
                 .single();
             assertThat(publishedCount).isEqualTo(4);
@@ -145,7 +145,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
     @Test
     void alreadyPublishedEventsAreNotRepublished() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         String eventBody = """
             {
@@ -155,15 +155,15 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
             """;
 
         restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
             .toEntity(Void.class);
 
         // Manually mark as published using now() SQL function
-        jdbc.sql("UPDATE events SET published_at = now() WHERE source_id = :sourceId AND idempotency_key = :key")
-            .param("sourceId", sourceId)
+        jdbc.sql("UPDATE events SET published_at = now() WHERE tenant_id = :tenantId AND idempotency_key = :key")
+            .param("tenantId", tenantId)
             .param("key", "already-published-event")
             .update();
 
@@ -190,8 +190,8 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void kafkaMessageKeyIsSourceId() throws Exception {
-        UUID sourceId = createSource();
+    void kafkaMessageKeyIsTenantId() throws Exception {
+        UUID tenantId = createTenant();
 
         String eventBody = """
             {
@@ -201,7 +201,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
             """;
 
         restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -228,8 +228,8 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
                 assertThat(foundRecord.get()).isNotNull();
             });
 
-        // Verify the Kafka message key is the sourceId
-        assertThat(foundRecord.get().key()).isEqualTo(sourceId.toString());
+        // Verify the Kafka message key is the tenantId
+        assertThat(foundRecord.get().key()).isEqualTo(tenantId.toString());
 
         consumer.close();
     }

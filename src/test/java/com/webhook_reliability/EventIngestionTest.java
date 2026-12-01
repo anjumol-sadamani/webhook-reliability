@@ -28,7 +28,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
     @Test
     void postEventsSavesEvent() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         String eventBody = """
             {
@@ -39,7 +39,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
             """;
 
         ResponseEntity<Void> response = restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -48,14 +48,14 @@ class EventIngestionTest extends AbstractIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
 
         // Verify event was persisted in DB
-        Optional<Event> event = eventRepository.findBySourceIdAndIdempotencyKey(sourceId, "event-123");
+        Optional<Event> event = eventRepository.findByTenantIdAndIdempotencyKey(tenantId, "event-123");
         assertThat(event).isPresent();
         assertThat(event.get().body()).contains("order.created");
     }
 
     @Test
     void postingSameEventTwiceDoesNotCreateDuplicate() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         String eventBody = """
             {
@@ -67,14 +67,14 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         // Post the same event twice
         ResponseEntity<Void> response1 = restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
             .toEntity(Void.class);
 
         ResponseEntity<Void> response2 = restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -84,8 +84,8 @@ class EventIngestionTest extends AbstractIntegrationTest {
         assertThat(response2.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
 
         // Verify only one event exists in DB
-        Integer count = jdbc.sql("SELECT COUNT(*) FROM events WHERE source_id = :sourceId AND idempotency_key = :key")
-            .param("sourceId", sourceId)
+        Integer count = jdbc.sql("SELECT COUNT(*) FROM events WHERE tenant_id = :tenantId AND idempotency_key = :key")
+            .param("tenantId", tenantId)
             .param("key", "duplicate-event-001")
             .query(Integer.class)
             .single();
@@ -93,8 +93,8 @@ class EventIngestionTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void postEventToUnknownSourceReturns404() {
-        UUID unknownSourceId = UUID.randomUUID();
+    void postEventToUnknownTenantReturns404() {
+        UUID unknownTenantId = UUID.randomUUID();
 
         String eventBody = """
             {
@@ -104,7 +104,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
             """;
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/events/" + unknownSourceId)
+                .uri("/api/v1/events/" + unknownTenantId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(eventBody)
                 .retrieve()
@@ -114,7 +114,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
     @Test
     void postEventWithMissingIdempotencyKeyPathReturns400() throws Exception {
-        UUID sourceId = createSource(); // Source expects $.id
+        UUID tenantId = createTenant(); // Tenant expects $.id
 
         String eventBody = """
             {
@@ -124,7 +124,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
             """;
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/events/" + sourceId)
+                .uri("/api/v1/events/" + tenantId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(eventBody)
                 .retrieve()
@@ -134,12 +134,12 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
     @Test
     void postMalformedJsonReturns400() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
 
         String malformedBody = "{not valid json";
 
         assertThatThrownBy(() -> restClient.post()
-                .uri("/api/v1/events/" + sourceId)
+                .uri("/api/v1/events/" + tenantId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(malformedBody)
                 .retrieve()
@@ -149,7 +149,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
     @Test
     void concurrentPostsOfSameEventCreateOnlyOne() throws Exception {
-        UUID sourceId = createSource();
+        UUID tenantId = createTenant();
         int threadCount = 10;
 
         String eventBody = """
@@ -168,7 +168,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
                 try {
                     startLatch.await(); // Wait for all threads to be ready
                     restClient.post()
-                        .uri("/api/v1/events/" + sourceId)
+                        .uri("/api/v1/events/" + tenantId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(eventBody)
                         .retrieve()
@@ -187,8 +187,8 @@ class EventIngestionTest extends AbstractIntegrationTest {
         executor.shutdown();
 
         // Verify only one event exists in DB
-        Integer count = jdbc.sql("SELECT COUNT(*) FROM events WHERE source_id = :sourceId AND idempotency_key = :key")
-            .param("sourceId", sourceId)
+        Integer count = jdbc.sql("SELECT COUNT(*) FROM events WHERE tenant_id = :tenantId AND idempotency_key = :key")
+            .param("tenantId", tenantId)
             .param("key", "concurrent-event-001")
             .query(Integer.class)
             .single();
@@ -197,24 +197,24 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
     @Test
     void postEventWithHeaderModeExtractsKey() throws Exception {
-        // Create source with HEADER mode
-        String sourceRequest = """
+        // Create tenant with HEADER mode
+        String tenantRequest = """
             {
-                "name": "header-mode-source",
-                "eventIdSource": "HEADER",
-                "eventIdPath": "X-Idempotency-Key",
-                "destinationUrl": "https://example.com/webhook"
+                "tenantName": "header-mode-tenant",
+                "idempotencyKeyFrom": "HEADER",
+                "idempotencyKeyPath": "X-Idempotency-Key",
+                "webhookUrl": "https://example.com/webhook"
             }
             """;
 
-        ResponseEntity<String> sourceResponse = restClient.post()
-            .uri("/api/v1/sources")
+        ResponseEntity<String> tenantResponse = restClient.post()
+            .uri("/api/v1/tenants/register")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(sourceRequest)
+            .body(tenantRequest)
             .retrieve()
             .toEntity(String.class);
 
-        UUID sourceId = UUID.fromString(objectMapper.readTree(sourceResponse.getBody()).get("sourceId").asText());
+        UUID tenantId = UUID.fromString(objectMapper.readTree(tenantResponse.getBody()).get("tenantId").asText());
 
         String eventBody = """
             {
@@ -224,7 +224,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
             """;
 
         ResponseEntity<Void> response = restClient.post()
-            .uri("/api/v1/events/" + sourceId)
+            .uri("/api/v1/events/" + tenantId)
             .contentType(MediaType.APPLICATION_JSON)
             .header("X-Idempotency-Key", "header-key-value-123")
             .body(eventBody)
@@ -234,7 +234,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
 
         // Verify event was saved with the header value as idempotency key
-        Optional<Event> event = eventRepository.findBySourceIdAndIdempotencyKey(sourceId, "header-key-value-123");
+        Optional<Event> event = eventRepository.findByTenantIdAndIdempotencyKey(tenantId, "header-key-value-123");
         assertThat(event).isPresent();
     }
 }

@@ -30,32 +30,35 @@ Webhook reliability system delivering events from producers to tenant webhook en
 
 ### Event Flow
 
-1. **Ingestion API** receives events at `POST /api/v1/events/{sourceId}`
-2. Extracts idempotency key from body (JSONPath) or header based on source config
-3. Deduplicates by `(source_id, idempotency_key)` unique constraint
-4. Stores event in PostgreSQL with `published_at = NULL`
-5. **Outbox Publisher** polls unpublished events, publishes to Kafka (partitioned by source ID)
-6. **Delivery Worker** (not yet implemented) consumes from Kafka, calls tenant endpoint
-7. **Retry Scheduler** (not yet implemented) re-queues failed deliveries with backoff
+1. **Register Tenant** at `POST /api/v1/tenants/register` - configures webhook destination
+2. **Ingestion API** receives events at `POST /api/v1/events/{tenantId}`
+3. Extracts idempotency key from body (JSONPath) or header based on tenant config
+4. Deduplicates by `(tenant_id, idempotency_key)` unique constraint
+5. Stores event in PostgreSQL with `published_at = NULL`
+6. **Outbox Publisher** polls unpublished events, publishes to Kafka (partitioned by tenant ID)
+7. **Delivery Worker** consumes from Kafka, calls tenant's webhook URL
+8. **Retry Scheduler** re-queues failed deliveries with exponential backoff (30s→1h, max 15 attempts)
 
 ### Module Structure
 
-- `common/` - Shared entities (`Event`, `Source`, `Delivery`) and JdbcClient repositories
-- `ingestion/` - REST controllers and services for event/source ingestion
+- `common/` - Shared entities (`Event`, `Tenant`, `Delivery`, `DeadLetter`) and JdbcClient repositories
+- `ingestion/` - REST controllers and services for tenant registration and event ingestion
 - `outbox/` - `OutboxPublisher` scheduled job polling events table
+- `delivery/` - `DeliveryWorker` (Kafka consumer), `WebhookClient`, `RetryScheduler`, `BackoffCalculator`
 
 ### Key Patterns
 
 - **Outbox pattern**: Events stored in DB first, separate publisher avoids dual-write problem
 - **Concurrency**: `SELECT ... FOR UPDATE SKIP LOCKED` allows multiple publisher instances
 - **Data access**: JdbcClient (not JPA) for performance - see ADR-0003
-- **Idempotency**: Source-provided event ID (from body/header) + platform-generated UUID (`webhook-id`)
+- **Idempotency**: Tenant-provided event ID (from body/header) + platform-generated UUID (`webhook-id`)
 
 ### Database Tables
 
-- `sources` - Webhook source config (name, eventIdSource, eventIdPath, destinationUrl)
+- `tenants` - Tenant config (name, idempotencyKeyFrom, idempotencyKeyPath, webhookUrl)
 - `events` - Ingested events with idempotency key and JSONB body
 - `deliveries` - Delivery attempts with retry scheduling (next_retry_at, attempt_count, status)
+- `dead_letters` - Failed deliveries after max retries
 
 ### Configuration
 
@@ -63,6 +66,8 @@ Key properties in `application.properties`:
 - `outbox.poll-interval-ms` - Publisher polling interval (default: 1000ms)
 - `outbox.batch-size` - Events per batch (default: 100)
 - `outbox.topic` - Kafka topic name
+- `retry.poll-interval-ms` - Retry scheduler polling interval (default: 5000ms)
+- `retry.batch-size` - Retries per batch (default: 100)
 
 ## ADRs
 
