@@ -1,14 +1,20 @@
 package com.webhook_reliability.ingestion.controller;
 
+import com.webhook_reliability.common.entity.Delivery;
+import com.webhook_reliability.common.repository.DeliveryRepository;
+import com.webhook_reliability.ingestion.dto.EventStatusResponse;
 import com.webhook_reliability.ingestion.service.IngestionService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 import java.util.UUID;
 
@@ -17,9 +23,11 @@ import java.util.UUID;
 public class EventController {
 
     private final IngestionService ingestionService;
+    private final DeliveryRepository deliveryRepository;
 
-    public EventController(IngestionService ingestionService) {
+    public EventController(IngestionService ingestionService, DeliveryRepository deliveryRepository) {
         this.ingestionService = ingestionService;
+        this.deliveryRepository = deliveryRepository;
     }
 
     @PostMapping("/{tenantId}")
@@ -29,5 +37,24 @@ public class EventController {
             @RequestBody String rawBody) {
         ingestionService.ingest(tenantId, rawBody, headers);
         return ResponseEntity.accepted().build();
+    }
+
+    @GetMapping("/{eventId}/status")
+    public ResponseEntity<EventStatusResponse> getStatus(@PathVariable UUID eventId) {
+        Delivery delivery = deliveryRepository.findByEventId(eventId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
+
+        EventStatusResponse response = new EventStatusResponse(
+            delivery.eventId(),
+            delivery.status(),
+            delivery.attemptCount(),
+            delivery.lastStatusCode(),
+            delivery.lastError(),
+            delivery.nextRetryAt(),
+            delivery.createdAt(),
+            delivery.updatedAt()
+        );
+
+        return ResponseEntity.ok(response);
     }
 }
