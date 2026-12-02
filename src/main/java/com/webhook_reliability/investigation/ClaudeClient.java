@@ -17,11 +17,39 @@ public class ClaudeClient {
     private final ObjectMapper objectMapper;
     private final String model;
 
+    // Tool definition - tells Claude the exact structure we want
+    private static final Map<String, Object> DIAGNOSE_TOOL = Map.of(
+        "name", "diagnose_failure",
+        "description", "Return a structured diagnosis for a webhook delivery failure",
+        "input_schema", Map.of(
+            "type", "object",
+            "properties", Map.of(
+                "diagnosis", Map.of(
+                    "type", "string",
+                    "description", "Brief explanation of what likely went wrong"
+                ),
+                "evidence", Map.of(
+                    "type", "string",
+                    "description", "Specific data points from the context that support your diagnosis"
+                ),
+                "retryable", Map.of(
+                    "type", "boolean",
+                    "description", "Whether the delivery could succeed if retried"
+                ),
+                "recommendedAction", Map.of(
+                    "type", "string",
+                    "description", "What the operator should do next"
+                )
+            ),
+            "required", List.of("diagnosis", "evidence", "retryable", "recommendedAction")
+        )
+    );
+
     public ClaudeClient(
             RestClient.Builder restClientBuilder,
             ObjectMapper objectMapper,
             @Value("${claude.api-key}") String apiKey,
-            @Value("${claude.model:claude-sonnet-4-20250514}") String model) {
+            @Value("${claude.model:claude-sonnet-5-5}") String model) {
         this.restClient = restClientBuilder
             .baseUrl("https://api.anthropic.com")
             .defaultHeader("x-api-key", apiKey)
@@ -37,6 +65,7 @@ public class ClaudeClient {
         Map<String, Object> request = Map.of(
             "model", model,
             "max_tokens", 1024,
+            "tools", List.of(DIAGNOSE_TOOL),
             "messages", List.of(
                 Map.of("role", "user", "content", prompt)
             )
@@ -49,14 +78,13 @@ public class ClaudeClient {
             .retrieve()
             .body(String.class);
 
-        return parseResponse(responseBody);
+        return parseToolResponse(responseBody);
     }
 
     private String buildPrompt(FailureContext context) {
         return """
-            You are diagnosing a webhook delivery failure. Analyze the following context and respond with ONLY a JSON object (no markdown, no explanation).
+            Diagnose this webhook delivery failure:
 
-            Context:
             - Dead Letter ID: %s
             - Failure Reason: %s
             - HTTP Status Code: %s
@@ -66,13 +94,7 @@ public class ClaudeClient {
             - Tenant Name: %s
             - Webhook URL: %s
 
-            Respond with this exact JSON structure:
-            {
-              "diagnosis": "Brief explanation of what likely went wrong",
-              "evidence": "Specific data points from the context that support your diagnosis",
-              "retryable": true or false,
-              "recommendedAction": "What the operator should do next"
-            }
+            Analyze the failure and use the diagnose_failure tool to return your findings.
             """.formatted(
                 context.deadLetterId(),
                 context.reason(),
@@ -85,20 +107,24 @@ public class ClaudeClient {
             );
     }
 
-    private Diagnosis parseResponse(String responseBody) {
+    private Diagnosis parseToolResponse(String responseBody) {
         try {
             JsonNode root = objectMapper.readTree(responseBody);
-            JsonNode content = root.path("content").get(0);
-            String text = content.path("text").asText();
 
-            // Parse the JSON from Claude's response
-            JsonNode diagnosis = objectMapper.readTree(text);
-            return new Diagnosis(
-                diagnosis.path("diagnosis").asText(),
-                diagnosis.path("evidence").asText(),
-                diagnosis.path("retryable").asBoolean(),
-                diagnosis.path("recommendedAction").asText()
-            );
+            // Find the tool_use content block
+            JsonNode content = root.path("content");
+            for (JsonNode block : content) {
+                if ("tool_use".equals(block.path("type").asText())) {
+                    JsonNode input = block.path("input");
+                    return new Diagnosis(
+                        input.path("diagnosis").asText(),
+                        input.path("evidence").asText(),
+                        input.path("retryable").asBoolean(),
+                        input.path("recommendedAction").asText()
+                    );
+                }
+            }
+            throw new RuntimeException("No tool_use block found in response");
         } catch (Exception e) {
             throw new RuntimeException("Failed to parse Claude response: " + e.getMessage(), e);
         }

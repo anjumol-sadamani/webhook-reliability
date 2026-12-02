@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -28,7 +29,7 @@ class ClaudeClientTest {
     private ObjectMapper objectMapper;
 
     private static final String API_KEY = "test-api-key";
-    private static final String MODEL = "claude-sonnet-4-20250514";
+    private static final String MODEL = "claude-sonnet-5-5";
 
     @BeforeEach
     void setUp() {
@@ -39,7 +40,7 @@ class ClaudeClientTest {
     }
 
     @Test
-    void diagnoseReturnsValidDiagnosis() {
+    void diagnoseReturnsValidDiagnosisFromToolUse() {
         FailureContext context = new FailureContext(
             UUID.randomUUID(),
             "MAX_RETRIES_EXCEEDED",
@@ -51,14 +52,25 @@ class ClaudeClientTest {
             "https://acme.com/webhook"
         );
 
+        // Tool use response format
         String claudeResponse = """
             {
+              "id": "msg_123",
+              "type": "message",
+              "role": "assistant",
               "content": [{
-                "type": "text",
-                "text": "{\\"diagnosis\\": \\"The webhook endpoint is returning 503 Service Unavailable\\", \\"evidence\\": \\"HTTP 503 after 15 attempts\\", \\"retryable\\": true, \\"recommendedAction\\": \\"Check if the tenant endpoint is healthy\\"}"
+                "type": "tool_use",
+                "id": "toolu_123",
+                "name": "diagnose_failure",
+                "input": {
+                  "diagnosis": "The webhook endpoint is returning 503 Service Unavailable",
+                  "evidence": "HTTP 503 after 15 attempts",
+                  "retryable": true,
+                  "recommendedAction": "Check if the tenant endpoint is healthy"
+                }
               }],
-              "model": "claude-sonnet-4-20250514",
-              "stop_reason": "end_turn"
+              "model": "claude-sonnet-5-5",
+              "stop_reason": "tool_use"
             }
             """;
 
@@ -93,11 +105,17 @@ class ClaudeClientTest {
         String claudeResponse = """
             {
               "content": [{
-                "type": "text",
-                "text": "{\\"diagnosis\\": \\"Message deserialization failed\\", \\"evidence\\": \\"No event data available\\", \\"retryable\\": false, \\"recommendedAction\\": \\"Check raw payload in dead_letters table\\"}"
+                "type": "tool_use",
+                "id": "toolu_456",
+                "name": "diagnose_failure",
+                "input": {
+                  "diagnosis": "Message deserialization failed",
+                  "evidence": "No event data available",
+                  "retryable": false,
+                  "recommendedAction": "Check raw payload in dead_letters table"
+                }
               }],
-              "model": "claude-sonnet-4-20250514",
-              "stop_reason": "end_turn"
+              "stop_reason": "tool_use"
             }
             """;
 
@@ -113,7 +131,7 @@ class ClaudeClientTest {
     }
 
     @Test
-    void diagnoseThrowsOnInvalidResponse() {
+    void diagnoseThrowsWhenNoToolUseBlock() {
         FailureContext context = new FailureContext(
             UUID.randomUUID(),
             "MAX_RETRIES_EXCEEDED",
@@ -125,12 +143,14 @@ class ClaudeClientTest {
             "https://example.com"
         );
 
+        // Response with text instead of tool_use
         String invalidResponse = """
             {
               "content": [{
                 "type": "text",
-                "text": "This is not valid JSON"
-              }]
+                "text": "I cannot diagnose this"
+              }],
+              "stop_reason": "end_turn"
             }
             """;
 
@@ -140,7 +160,48 @@ class ClaudeClientTest {
 
         assertThatThrownBy(() -> claudeClient.diagnose(context))
             .isInstanceOf(RuntimeException.class)
-            .hasMessageContaining("Failed to parse Claude response");
+            .hasMessageContaining("No tool_use block found");
+        mockServer.verify();
+    }
+
+    @Test
+    void requestIncludesToolDefinition() {
+        FailureContext context = new FailureContext(
+            UUID.randomUUID(),
+            "MAX_RETRIES_EXCEEDED",
+            500,
+            "Error",
+            5,
+            Instant.now(),
+            "tenant",
+            "https://example.com"
+        );
+
+        String claudeResponse = """
+            {
+              "content": [{
+                "type": "tool_use",
+                "id": "toolu_789",
+                "name": "diagnose_failure",
+                "input": {
+                  "diagnosis": "Server error",
+                  "evidence": "HTTP 500",
+                  "retryable": true,
+                  "recommendedAction": "Retry later"
+                }
+              }],
+              "stop_reason": "tool_use"
+            }
+            """;
+
+        mockServer.expect(requestTo("https://api.anthropic.com/v1/messages"))
+            .andExpect(method(HttpMethod.POST))
+            // Verify the request contains tools definition
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("\"tools\"")))
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("diagnose_failure")))
+            .andRespond(withSuccess(claudeResponse, MediaType.APPLICATION_JSON));
+
+        claudeClient.diagnose(context);
         mockServer.verify();
     }
 }
