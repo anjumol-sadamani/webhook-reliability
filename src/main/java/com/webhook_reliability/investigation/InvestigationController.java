@@ -1,5 +1,7 @@
 package com.webhook_reliability.investigation;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -14,6 +16,8 @@ import java.util.UUID;
 @RequestMapping("/api/v1/dead-letters")
 public class InvestigationController {
 
+    private static final Logger log = LoggerFactory.getLogger(InvestigationController.class);
+
     private final InvestigationService investigationService;
 
     public InvestigationController(InvestigationService investigationService) {
@@ -27,7 +31,17 @@ public class InvestigationController {
     }
 
     @ExceptionHandler(DeadLetterNotFoundException.class)
-    public ResponseEntity<String> handleNotFound(DeadLetterNotFoundException ex) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ex.getMessage());
+    public ResponseEntity<ErrorResponse> handleNotFound(DeadLetterNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(new ErrorResponse(HttpStatus.NOT_FOUND.value(), ex.getMessage()));
     }
+
+    @ExceptionHandler(ClaudeApiException.class)
+    public ResponseEntity<ErrorResponse> handleClaudeApiError(ClaudeApiException ex) {
+        log.error("Claude API error: {}", ex.getInternalDetails(), ex);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(new ErrorResponse(HttpStatus.SERVICE_UNAVAILABLE.value(), ex.getMessage()));
+    }
+
+    public record ErrorResponse(int status, String message) {}
 }

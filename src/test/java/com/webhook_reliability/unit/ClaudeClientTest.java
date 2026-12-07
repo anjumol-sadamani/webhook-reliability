@@ -1,6 +1,7 @@
 package com.webhook_reliability.unit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.webhook_reliability.investigation.ClaudeApiException;
 import com.webhook_reliability.investigation.ClaudeClient;
 import com.webhook_reliability.investigation.Diagnosis;
 import com.webhook_reliability.investigation.FailureContext;
@@ -159,8 +160,8 @@ class ClaudeClientTest {
             .andRespond(withSuccess(invalidResponse, MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> claudeClient.diagnose(context))
-            .isInstanceOf(RuntimeException.class)
-            .hasMessageContaining("No tool_use block found");
+            .isInstanceOf(ClaudeApiException.class)
+            .hasMessageContaining("Failed to generate diagnosis");
         mockServer.verify();
     }
 

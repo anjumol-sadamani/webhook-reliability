@@ -2,6 +2,8 @@ package com.webhook_reliability.investigation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -12,6 +14,8 @@ import java.util.Map;
 
 @Component
 public class ClaudeClient {
+
+    private static final Logger log = LoggerFactory.getLogger(ClaudeClient.class);
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -124,9 +128,20 @@ public class ClaudeClient {
                     );
                 }
             }
-            throw new RuntimeException("No tool_use block found in response");
+            log.error("No tool_use block found in Claude response: {}", responseBody);
+            throw new ClaudeApiException(
+                "Failed to generate diagnosis",
+                "No tool_use block found in response"
+            );
+        } catch (ClaudeApiException e) {
+            throw e;
         } catch (Exception e) {
-            throw new RuntimeException("Failed to parse Claude response: " + e.getMessage(), e);
+            log.error("Failed to parse Claude response: {}", responseBody, e);
+            throw new ClaudeApiException(
+                "Failed to generate diagnosis",
+                "Parse error: " + e.getMessage(),
+                e
+            );
         }
     }
 }

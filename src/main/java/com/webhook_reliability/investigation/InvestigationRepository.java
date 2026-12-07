@@ -12,16 +12,19 @@ public class InvestigationRepository {
 
     private final JdbcClient jdbc;
 
-    private static final RowMapper<FailureContext> ROW_MAPPER = (rs, rowNum) -> new FailureContext(
-        rs.getObject("id", UUID.class),
-        rs.getString("reason"),
-        rs.getObject("last_status_code", Integer.class),
-        rs.getString("last_error"),
-        rs.getInt("attempt_count"),
-        rs.getTimestamp("created_at").toInstant(),
-        rs.getString("tenant_name"),
-        rs.getString("webhook_url")
-    );
+    private static final RowMapper<FailureContext> ROW_MAPPER = (rs, rowNum) -> {
+        var createdAt = rs.getTimestamp("created_at");
+        return new FailureContext(
+            rs.getObject("id", UUID.class),
+            rs.getString("reason"),
+            rs.getObject("last_status_code", Integer.class),
+            rs.getString("last_error"),
+            rs.getInt("attempt_count"),
+            createdAt != null ? createdAt.toInstant() : null,
+            rs.getString("tenant_name"),
+            rs.getString("webhook_url")
+        );
+    };
 
     public InvestigationRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
