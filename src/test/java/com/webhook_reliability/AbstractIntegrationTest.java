@@ -22,6 +22,7 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class AbstractIntegrationTest {
@@ -65,6 +66,9 @@ public abstract class AbstractIntegrationTest {
 
     protected RestClient restClient;
 
+    /** Plaintext API keys of tenants created via createTenant(); the server only stores hashes. */
+    private final Map<UUID, String> apiKeys = new ConcurrentHashMap<>();
+
     @BeforeEach
     void setUpBase() {
         restClient = RestClient.builder()
@@ -95,7 +99,14 @@ public abstract class AbstractIntegrationTest {
             .toEntity(String.class);
 
         JsonNode json = objectMapper.readTree(response.getBody());
-        return UUID.fromString(json.get("tenantId").asText());
+        UUID tenantId = UUID.fromString(json.get("tenantId").asText());
+        apiKeys.put(tenantId, json.get("apiKey").asText());
+        return tenantId;
+    }
+
+    /** API key issued when the tenant was registered by createTenant(). */
+    protected String apiKeyOf(UUID tenantId) {
+        return apiKeys.get(tenantId);
     }
 
     protected Consumer<String, String> createKafkaConsumer() {

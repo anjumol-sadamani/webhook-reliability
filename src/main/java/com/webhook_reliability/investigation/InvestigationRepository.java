@@ -30,7 +30,7 @@ public class InvestigationRepository {
         this.jdbc = jdbc;
     }
 
-    public Optional<FailureContext> findById(UUID deadLetterId) {
+    public Optional<FailureContext> findByIdAndTenantId(UUID deadLetterId, UUID tenantId) {
         return jdbc.sql("""
             SELECT
                 dl.id,
@@ -44,9 +44,10 @@ public class InvestigationRepository {
             FROM dead_letters dl
             LEFT JOIN events e ON dl.event_id = e.id
             LEFT JOIN tenants t ON e.tenant_id = t.id
-            WHERE dl.id = :id
+            WHERE dl.id = :id AND e.tenant_id = :tenantId
             """)
             .param("id", deadLetterId)
+            .param("tenantId", tenantId)
             .query(ROW_MAPPER)
             .optional();
     }

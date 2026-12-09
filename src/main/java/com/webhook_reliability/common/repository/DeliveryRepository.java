@@ -50,6 +50,18 @@ public class DeliveryRepository {
             .optional();
     }
 
+    public Optional<Delivery> findByEventIdAndTenantId(UUID eventId, UUID tenantId) {
+        return jdbc.sql("""
+            SELECT d.* FROM deliveries d
+            JOIN events e ON e.id = d.event_id
+            WHERE d.event_id = :eventId AND e.tenant_id = :tenantId
+            """)
+            .param("eventId", eventId)
+            .param("tenantId", tenantId)
+            .query(ROW_MAPPER)
+            .optional();
+    }
+
     public List<Delivery> findDue(int limit) {
         return jdbc.sql("""
             SELECT * FROM deliveries
