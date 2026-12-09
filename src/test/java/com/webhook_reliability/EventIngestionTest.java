@@ -40,6 +40,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         ResponseEntity<Void> response = restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -68,6 +69,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
         // Post the same event twice
         ResponseEntity<Void> response1 = restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -75,6 +77,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         ResponseEntity<Void> response2 = restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -93,7 +96,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void postEventToUnknownTenantReturns404() {
+    void postEventWithoutApiKeyReturns401() {
         UUID unknownTenantId = UUID.randomUUID();
 
         String eventBody = """
@@ -109,7 +112,26 @@ class EventIngestionTest extends AbstractIntegrationTest {
                 .body(eventBody)
                 .retrieve()
                 .toEntity(Void.class))
-            .isInstanceOf(HttpClientErrorException.NotFound.class);
+            .isInstanceOf(HttpClientErrorException.Unauthorized.class);
+    }
+
+    @Test
+    void postEventToAnotherTenantsPathReturns403() throws Exception {
+        UUID tenantA = createTenant();
+        UUID tenantB = createTenant();
+
+        assertThatThrownBy(() -> restClient.post()
+                .uri("/api/v1/events/" + tenantB)
+                .header("X-API-Key", apiKeyOf(tenantA))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"id\": \"x\"}")
+                .retrieve()
+                .toEntity(Void.class))
+            .isInstanceOf(HttpClientErrorException.Forbidden.class);
+
+        Integer count = jdbc.sql("SELECT COUNT(*) FROM events WHERE tenant_id = :t")
+            .param("t", tenantB).query(Integer.class).single();
+        assertThat(count).isZero();
     }
 
     @Test
@@ -125,6 +147,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/events/" + tenantId)
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(eventBody)
                 .retrieve()
@@ -140,6 +163,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/events/" + tenantId)
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(malformedBody)
                 .retrieve()
@@ -169,6 +193,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
                     startLatch.await(); // Wait for all threads to be ready
                     restClient.post()
                         .uri("/api/v1/events/" + tenantId)
+                        .header("X-API-Key", apiKeyOf(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(eventBody)
                         .retrieve()
@@ -215,6 +240,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
             .toEntity(String.class);
 
         UUID tenantId = UUID.fromString(objectMapper.readTree(tenantResponse.getBody()).get("tenantId").asText());
+        String apiKey = objectMapper.readTree(tenantResponse.getBody()).get("apiKey").asText();
 
         String eventBody = """
             {
@@ -225,6 +251,7 @@ class EventIngestionTest extends AbstractIntegrationTest {
 
         ResponseEntity<Void> response = restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKey)
             .contentType(MediaType.APPLICATION_JSON)
             .header("X-Idempotency-Key", "header-key-value-123")
             .body(eventBody)

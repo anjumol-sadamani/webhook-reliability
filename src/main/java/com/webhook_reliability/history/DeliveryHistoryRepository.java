@@ -14,7 +14,8 @@ import java.util.UUID;
 
 /**
  * Read/query access for delivery history and dead letters.
- * Filters are optional; only non-null filters are added to the WHERE clause.
+ * Every query is scoped to a tenant (taken from the authenticated API key, never from the
+ * client); other filters are optional and only non-null ones are added to the WHERE clause.
  * Lists are ordered by (created_at DESC, id DESC); pass the previous page's last
  * row as `after` for keyset pagination. Callers fetch limit+1 rows to detect a next page.
  */
@@ -44,6 +45,20 @@ public class DeliveryHistoryRepository {
         rs.getString("topic"),
         rs.getObject("partition_num", Integer.class),
         rs.getObject("offset_num", Long.class),
+        rs.getObject("last_status_code", Integer.class),
+        rs.getString("last_error"),
+        rs.getInt("attempt_count"),
+        rs.getTimestamp("created_at").toInstant()
+    );
+
+    private static final RowMapper<DeadLetterDetailView> DEAD_LETTER_DETAIL_MAPPER = (rs, rowNum) -> new DeadLetterDetailView(
+        rs.getObject("id", UUID.class),
+        rs.getObject("event_id", UUID.class),
+        rs.getObject("tenant_id", UUID.class),
+        rs.getString("reason"),
+        rs.getString("topic"),
+        rs.getObject("partition_num", Integer.class),
+        rs.getObject("offset_num", Long.class),
         rs.getString("raw_payload"),
         rs.getObject("last_status_code", Integer.class),
         rs.getString("last_error"),
@@ -62,16 +77,14 @@ public class DeliveryHistoryRepository {
         this.jdbc = jdbc;
     }
 
-    public List<DeliveryView> findDeliveries(UUID eventId, UUID tenantId, String status, Cursor after, int limit) {
-        List<String> conditions = new ArrayList<>();
+    public List<DeliveryView> findDeliveries(UUID tenantId, UUID eventId, String status, Cursor after, int limit) {
+        // tenant scope is mandatory and always applied
+        List<String> conditions = new ArrayList<>(List.of("e.tenant_id = :tenantId"));
         Map<String, Object> params = new HashMap<>();
+        params.put("tenantId", tenantId);
         if (eventId != null) {
             conditions.add("d.event_id = :eventId");
             params.put("eventId", eventId);
-        }
-        if (tenantId != null) {
-            conditions.add("e.tenant_id = :tenantId");
-            params.put("tenantId", tenantId);
         }
         if (status != null) {
             conditions.add("d.status = :status");
@@ -95,20 +108,20 @@ public class DeliveryHistoryRepository {
             .list();
     }
 
-    public Optional<DeliveryView> findDeliveryByEventId(UUID eventId) {
-        return jdbc.sql(DELIVERY_SELECT + " WHERE d.event_id = :eventId")
+    public Optional<DeliveryView> findDeliveryByEventId(UUID tenantId, UUID eventId) {
+        return jdbc.sql(DELIVERY_SELECT + " WHERE d.event_id = :eventId AND e.tenant_id = :tenantId")
             .param("eventId", eventId)
+            .param("tenantId", tenantId)
             .query(DELIVERY_MAPPER)
             .optional();
     }
 
     public List<DeadLetterView> findDeadLetters(UUID tenantId, String reason, Cursor after, int limit) {
-        List<String> conditions = new ArrayList<>();
+        // Inner join + mandatory tenant scope: eventless dead letters (e.g. deserialization
+        // failures) belong to no tenant and are never listed.
+        List<String> conditions = new ArrayList<>(List.of("e.tenant_id = :tenantId"));
         Map<String, Object> params = new HashMap<>();
-        if (tenantId != null) {
-            conditions.add("e.tenant_id = :tenantId");
-            params.put("tenantId", tenantId);
-        }
+        params.put("tenantId", tenantId);
         if (reason != null) {
             conditions.add("dl.reason = :reason");
             params.put("reason", reason);
@@ -120,11 +133,12 @@ public class DeliveryHistoryRepository {
         }
         params.put("limit", limit);
 
-        // LEFT JOIN: deserialization dead letters have no event
+        // raw_payload is deliberately not selected: it is only served by the detail endpoint
         String sql = """
-            SELECT dl.*, e.tenant_id
+            SELECT dl.id, dl.event_id, e.tenant_id, dl.reason, dl.topic, dl.partition_num,
+                   dl.offset_num, dl.last_status_code, dl.last_error, dl.attempt_count, dl.created_at
             FROM dead_letters dl
-            LEFT JOIN events e ON e.id = dl.event_id
+            JOIN events e ON e.id = dl.event_id
             """ + where(conditions) + """
              ORDER BY dl.created_at DESC, dl.id DESC
              LIMIT :limit
@@ -136,21 +150,39 @@ public class DeliveryHistoryRepository {
             .list();
     }
 
+    public Optional<DeadLetterDetailView> findDeadLetterById(UUID tenantId, UUID id) {
+        return jdbc.sql("""
+            SELECT dl.*, e.tenant_id
+            FROM dead_letters dl
+            JOIN events e ON e.id = dl.event_id
+            WHERE dl.id = :id AND e.tenant_id = :tenantId
+            """)
+            .param("id", id)
+            .param("tenantId", tenantId)
+            .query(DEAD_LETTER_DETAIL_MAPPER)
+            .optional();
+    }
+
     /**
      * Atomically moves a failed delivery back to pending with a fresh retry budget,
      * due immediately so the RetryScheduler picks it up on its next poll.
-     * Returns false if no delivery exists for the event or it is not in 'failed' status.
+     * Returns false if the tenant has no such delivery or it is not in 'failed' status.
      */
-    public boolean resetFailedForRetry(UUID eventId) {
+    public boolean resetFailedForRetry(UUID tenantId, UUID eventId) {
         int updated = jdbc.sql("""
-            UPDATE deliveries
+            UPDATE deliveries d
             SET status = 'pending',
                 attempt_count = 0,
                 next_retry_at = now(),
                 updated_at = now()
-            WHERE event_id = :eventId AND status = 'failed'
+            FROM events e
+            WHERE e.id = d.event_id
+              AND d.event_id = :eventId
+              AND e.tenant_id = :tenantId
+              AND d.status = 'failed'
             """)
             .param("eventId", eventId)
+            .param("tenantId", tenantId)
             .update();
         return updated == 1;
     }

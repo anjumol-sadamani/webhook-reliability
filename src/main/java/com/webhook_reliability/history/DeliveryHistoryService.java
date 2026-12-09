@@ -1,5 +1,6 @@
 package com.webhook_reliability.history;
 
+import com.webhook_reliability.investigation.DeadLetterNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,15 +29,20 @@ public class DeliveryHistoryService {
     }
 
     public PageResponse<DeliveryView> findDeliveries(
-            UUID eventId, UUID tenantId, String status, String cursor, Integer limit) {
+            UUID tenantId, UUID eventId, String status, String cursor, Integer limit) {
         String normalizedStatus = status == null ? null : status.toLowerCase();
         if (normalizedStatus != null && !DELIVERY_STATUSES.contains(normalizedStatus)) {
             throw new IllegalArgumentException("Invalid status '" + status + "', expected one of " + DELIVERY_STATUSES);
         }
         int pageSize = resolveLimit(limit);
         List<DeliveryView> rows = repository.findDeliveries(
-            eventId, tenantId, normalizedStatus, decode(cursor), pageSize + 1);
+            tenantId, eventId, normalizedStatus, decode(cursor), pageSize + 1);
         return toPage(rows, pageSize, d -> new Cursor(d.createdAt(), d.deliveryId()));
+    }
+
+    public DeadLetterDetailView findDeadLetter(UUID tenantId, UUID id) {
+        return repository.findDeadLetterById(tenantId, id)
+            .orElseThrow(() -> new DeadLetterNotFoundException(id));
     }
 
     public PageResponse<DeadLetterView> findDeadLetters(
@@ -57,14 +63,15 @@ public class DeliveryHistoryService {
      * gets a full backoff budget. Existing dead_letters rows are kept as an audit trail.
      */
     @Transactional
-    public DeliveryView retry(UUID eventId) {
-        if (!repository.resetFailedForRetry(eventId)) {
-            DeliveryView existing = repository.findDeliveryByEventId(eventId)
+    public DeliveryView retry(UUID tenantId, UUID eventId) {
+        if (!repository.resetFailedForRetry(tenantId, eventId)) {
+            // not found also covers another tenant's event: existence is never revealed across tenants
+            DeliveryView existing = repository.findDeliveryByEventId(tenantId, eventId)
                 .orElseThrow(() -> new DeliveryNotFoundException(eventId));
             throw new DeliveryNotRetryableException(eventId, existing.status());
         }
         log.info("Manual retry requested for event {}", eventId);
-        return repository.findDeliveryByEventId(eventId)
+        return repository.findDeliveryByEventId(tenantId, eventId)
             .orElseThrow(() -> new IllegalStateException("Delivery should exist after reset: " + eventId));
     }
 

@@ -4,8 +4,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Read model for a dead letter. eventId and tenantId are null for
- * deserialization failures (no event could be identified).
+ * List-item read model for a dead letter. Intentionally has no rawPayload:
+ * payloads can be large and sensitive, so they are only exposed by the detail
+ * endpoint ({@link DeadLetterDetailView}).
  */
 public record DeadLetterView(
     UUID id,
@@ -15,7 +16,6 @@ public record DeadLetterView(
     String topic,
     Integer partitionNum,
     Long offsetNum,
-    String rawPayload,
     Integer lastStatusCode,
     String lastError,
     int attemptCount,

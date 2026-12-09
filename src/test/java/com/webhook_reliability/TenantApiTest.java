@@ -38,6 +38,7 @@ class TenantApiTest extends AbstractIntegrationTest {
         JsonNode json = objectMapper.readTree(response.getBody());
         assertThat(json.has("tenantId")).isTrue();
         assertThat(json.has("ingestionUrl")).isTrue();
+        assertThat(json.get("apiKey").asText()).startsWith("whk_");
 
         UUID tenantId = UUID.fromString(json.get("tenantId").asText());
 

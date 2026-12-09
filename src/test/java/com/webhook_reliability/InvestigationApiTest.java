@@ -17,9 +17,11 @@ class InvestigationApiTest extends AbstractIntegrationTest {
     @Test
     void investigateNonExistentDeadLetterReturns404WithJsonError() throws Exception {
         UUID nonExistentId = UUID.randomUUID();
+        UUID tenantId = createTenant();
 
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/dead-letters/" + nonExistentId + "/investigate")
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .retrieve()
                 .toEntity(String.class))
@@ -40,9 +42,11 @@ class InvestigationApiTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void investigateInvalidUuidReturns400() {
+    void investigateInvalidUuidReturns400() throws Exception {
+        UUID tenantId = createTenant();
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/dead-letters/not-a-uuid/investigate")
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .retrieve()
                 .toEntity(String.class))
@@ -84,6 +88,7 @@ class InvestigationApiTest extends AbstractIntegrationTest {
         // The actual Claude API call will fail without a valid key, but we test the flow
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/dead-letters/" + deadLetterId + "/investigate")
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .retrieve()
                 .toEntity(String.class))

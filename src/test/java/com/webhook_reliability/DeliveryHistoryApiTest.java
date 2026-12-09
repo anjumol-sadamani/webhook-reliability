@@ -16,14 +16,14 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
     // --- GET /api/v1/deliveries ---
 
     @Test
-    void listDeliveriesFiltersByTenant() throws Exception {
+    void listDeliveriesIsScopedToTheApiKeysTenant() throws Exception {
         UUID tenantA = createTenant();
         UUID tenantB = createTenant();
         UUID eventA = insertEvent(tenantA);
         insertDelivery(insertEvent(tenantB), "pending", 0);
         insertDelivery(eventA, "pending", 0);
 
-        JsonNode json = getJson("/api/v1/deliveries?tenantId=" + tenantA);
+        JsonNode json = getJson(tenantA, "/api/v1/deliveries");
 
         assertThat(json).hasSize(1);
         assertThat(json.get(0).get("eventId").asText()).isEqualTo(eventA.toString());
@@ -37,7 +37,7 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
         insertDelivery(insertEvent(tenantId), "delivered", 1);
         insertDelivery(failedEvent, "failed", 15);
 
-        JsonNode json = getJson("/api/v1/deliveries?status=FAILED");
+        JsonNode json = getJson(tenantId, "/api/v1/deliveries?status=FAILED");
 
         assertThat(json).hasSize(1);
         assertThat(json.get(0).get("eventId").asText()).isEqualTo(failedEvent.toString());
@@ -52,10 +52,9 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
         insertDelivery(eventId, "pending", 2);
         insertDelivery(insertEvent(tenantId), "pending", 0);
 
-        assertThat(getJson("/api/v1/deliveries?eventId=" + eventId)).hasSize(1);
-        assertThat(getJson("/api/v1/deliveries?eventId=" + eventId + "&tenantId=" + tenantId + "&status=pending"))
-            .hasSize(1);
-        assertThat(getJson("/api/v1/deliveries?eventId=" + eventId + "&status=delivered")).isEmpty();
+        assertThat(getJson(tenantId, "/api/v1/deliveries?eventId=" + eventId)).hasSize(1);
+        assertThat(getJson(tenantId, "/api/v1/deliveries?eventId=" + eventId + "&status=pending")).hasSize(1);
+        assertThat(getJson(tenantId, "/api/v1/deliveries?eventId=" + eventId + "&status=delivered")).isEmpty();
     }
 
     @Test
@@ -65,45 +64,44 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
             insertDelivery(insertEvent(tenantId), "pending", 0);
         }
 
-        assertThat(getJson("/api/v1/deliveries?limit=2")).hasSize(2);
+        assertThat(getJson(tenantId, "/api/v1/deliveries?limit=2")).hasSize(2);
     }
 
     @Test
-    void listDeliveriesRejectsInvalidStatusAndLimit() {
-        assertBadRequest("/api/v1/deliveries?status=bogus");
-        assertBadRequest("/api/v1/deliveries?limit=0");
-        assertBadRequest("/api/v1/deliveries?limit=501");
-        assertBadRequest("/api/v1/deliveries?tenantId=not-a-uuid");
+    void listDeliveriesRejectsInvalidStatusAndLimit() throws Exception {
+        UUID tenantId = createTenant();
+        assertBadRequest(tenantId, "/api/v1/deliveries?status=bogus");
+        assertBadRequest(tenantId, "/api/v1/deliveries?limit=0");
+        assertBadRequest(tenantId, "/api/v1/deliveries?limit=501");
+        assertBadRequest(tenantId, "/api/v1/deliveries?eventId=not-a-uuid");
     }
 
     // --- GET /api/v1/dead-letters ---
 
     @Test
-    void listDeadLettersIncludesEventlessEntriesAndFiltersByTenantAndReason() throws Exception {
+    void listDeadLettersIsScopedToTenantFiltersByReasonAndOmitsEventless() throws Exception {
         UUID tenantA = createTenant();
         UUID tenantB = createTenant();
         UUID eventA = insertEvent(tenantA);
         insertDeadLetter(eventA, "MAX_RETRIES_EXCEEDED");
+        insertDeadLetter(insertEvent(tenantA), "TENANT_NOT_FOUND");
         insertDeadLetter(insertEvent(tenantB), "TENANT_NOT_FOUND");
-        insertDeadLetter(null, "DESERIALIZATION");
+        insertDeadLetter(null, "DESERIALIZATION"); // belongs to no tenant
 
-        JsonNode all = getJson("/api/v1/dead-letters");
-        assertThat(all).hasSize(3);
+        assertThat(getJson(tenantA, "/api/v1/dead-letters")).hasSize(2);
 
-        JsonNode byTenant = getJson("/api/v1/dead-letters?tenantId=" + tenantA);
-        assertThat(byTenant).hasSize(1);
-        assertThat(byTenant.get(0).get("eventId").asText()).isEqualTo(eventA.toString());
-        assertThat(byTenant.get(0).get("tenantId").asText()).isEqualTo(tenantA.toString());
-
-        JsonNode byReason = getJson("/api/v1/dead-letters?reason=deserialization");
+        JsonNode byReason = getJson(tenantA, "/api/v1/dead-letters?reason=max_retries_exceeded");
         assertThat(byReason).hasSize(1);
-        assertThat(byReason.get(0).get("eventId").isNull()).isTrue();
-        assertThat(byReason.get(0).get("tenantId").isNull()).isTrue();
+        assertThat(byReason.get(0).get("eventId").asText()).isEqualTo(eventA.toString());
+        assertThat(byReason.get(0).get("tenantId").asText()).isEqualTo(tenantA.toString());
+
+        assertThat(getJson(tenantA, "/api/v1/dead-letters?reason=deserialization")).isEmpty();
     }
 
     @Test
-    void listDeadLettersRejectsInvalidReason() {
-        assertBadRequest("/api/v1/dead-letters?reason=bogus");
+    void listDeadLettersRejectsInvalidReason() throws Exception {
+        UUID tenantId = createTenant();
+        assertBadRequest(tenantId, "/api/v1/dead-letters?reason=bogus");
     }
 
     // --- POST /api/v1/deliveries/{eventId}/retry ---
@@ -117,6 +115,7 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
 
         ResponseEntity<String> response = restClient.post()
             .uri("/api/v1/deliveries/" + eventId + "/retry")
+            .header("X-API-Key", apiKeyOf(tenantId))
             .retrieve()
             .toEntity(String.class);
 
@@ -142,6 +141,7 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
 
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/deliveries/" + deliveredEvent + "/retry")
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .retrieve()
                 .toEntity(String.class))
             .isInstanceOf(HttpClientErrorException.Conflict.class)
@@ -159,11 +159,13 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void retryUnknownDeliveryReturns404() {
+    void retryUnknownDeliveryReturns404() throws Exception {
         UUID unknown = UUID.randomUUID();
+        UUID tenantId = createTenant();
 
         assertThatThrownBy(() -> restClient.post()
                 .uri("/api/v1/deliveries/" + unknown + "/retry")
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .retrieve()
                 .toEntity(String.class))
             .isInstanceOf(HttpClientErrorException.NotFound.class)
@@ -176,17 +178,19 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
 
     // --- helpers ---
 
-    private JsonNode getJson(String uri) throws Exception {
+    private JsonNode getJson(UUID tenantId, String uri) throws Exception {
         ResponseEntity<String> response = restClient.get()
             .uri(uri)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .retrieve()
             .toEntity(String.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         return objectMapper.readTree(response.getBody()).get("items");
     }
 
-    private void assertBadRequest(String uri) {
-        assertThatThrownBy(() -> restClient.get().uri(uri).retrieve().toEntity(String.class))
+    private void assertBadRequest(UUID tenantId, String uri) {
+        assertThatThrownBy(() -> restClient.get().uri(uri).header("X-API-Key", apiKeyOf(tenantId))
+                .retrieve().toEntity(String.class))
             .isInstanceOf(HttpClientErrorException.BadRequest.class);
     }
 
