@@ -69,6 +69,13 @@ Key properties in `application.properties`:
 - `retry.poll-interval-ms` - Retry scheduler polling interval (default: 5000ms)
 - `retry.batch-size` - Retries per batch (default: 100)
 
+## Observability
+
+- `GET /actuator/prometheus` - Prometheus scrape; `webhook_deliveries_{attempted,succeeded,failed}_total`, `webhook_retries_{scheduled,republished}_total`, `webhook_dead_letters_total{reason}`, `webhook_delivery_latency_seconds{outcome}` (see `DeliveryMetrics`)
+- `GET /actuator/health` - custom `database` and `kafka` indicators (`health/`); `/actuator/health/readiness` includes both
+- Logs are structured JSON (`logging.structured.format.console=logstash`). The correlation ID is the event UUID, set in MDC as `correlationId` (+ `tenantId`) via `CorrelationContext` in ingestion, outbox, delivery worker and retry scheduler; ingestion returns it as `X-Correlation-Id`
+- Spring Boot disables metrics export under `@SpringBootTest`; tests that scrape Prometheus must set `management.prometheus.metrics.export.enabled=true`
+
 ## ADRs
 
 See `docs/decisions/` for architecture decisions:
