@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Service
 public class DeliveryHistoryService {
@@ -26,20 +27,28 @@ public class DeliveryHistoryService {
         this.repository = repository;
     }
 
-    public List<DeliveryView> findDeliveries(UUID eventId, UUID tenantId, String status, Integer limit) {
+    public PageResponse<DeliveryView> findDeliveries(
+            UUID eventId, UUID tenantId, String status, String cursor, Integer limit) {
         String normalizedStatus = status == null ? null : status.toLowerCase();
         if (normalizedStatus != null && !DELIVERY_STATUSES.contains(normalizedStatus)) {
             throw new IllegalArgumentException("Invalid status '" + status + "', expected one of " + DELIVERY_STATUSES);
         }
-        return repository.findDeliveries(eventId, tenantId, normalizedStatus, resolveLimit(limit));
+        int pageSize = resolveLimit(limit);
+        List<DeliveryView> rows = repository.findDeliveries(
+            eventId, tenantId, normalizedStatus, decode(cursor), pageSize + 1);
+        return toPage(rows, pageSize, d -> new Cursor(d.createdAt(), d.deliveryId()));
     }
 
-    public List<DeadLetterView> findDeadLetters(UUID tenantId, String reason, Integer limit) {
+    public PageResponse<DeadLetterView> findDeadLetters(
+            UUID tenantId, String reason, String cursor, Integer limit) {
         String normalizedReason = reason == null ? null : reason.toUpperCase();
         if (normalizedReason != null && !DEAD_LETTER_REASONS.contains(normalizedReason)) {
             throw new IllegalArgumentException("Invalid reason '" + reason + "', expected one of " + DEAD_LETTER_REASONS);
         }
-        return repository.findDeadLetters(tenantId, normalizedReason, resolveLimit(limit));
+        int pageSize = resolveLimit(limit);
+        List<DeadLetterView> rows = repository.findDeadLetters(
+            tenantId, normalizedReason, decode(cursor), pageSize + 1);
+        return toPage(rows, pageSize, d -> new Cursor(d.createdAt(), d.id()));
     }
 
     /**
@@ -57,6 +66,19 @@ public class DeliveryHistoryService {
         log.info("Manual retry requested for event {}", eventId);
         return repository.findDeliveryByEventId(eventId)
             .orElseThrow(() -> new IllegalStateException("Delivery should exist after reset: " + eventId));
+    }
+
+    private static Cursor decode(String cursor) {
+        return cursor == null || cursor.isBlank() ? null : Cursor.decode(cursor);
+    }
+
+    /** Rows were fetched with limit+1: an extra row means another page exists. */
+    private static <T> PageResponse<T> toPage(List<T> rows, int pageSize, Function<T, Cursor> cursorOf) {
+        if (rows.size() <= pageSize) {
+            return new PageResponse<>(rows, null);
+        }
+        List<T> items = rows.subList(0, pageSize);
+        return new PageResponse<>(items, cursorOf.apply(items.get(pageSize - 1)).encode());
     }
 
     private static int resolveLimit(Integer limit) {

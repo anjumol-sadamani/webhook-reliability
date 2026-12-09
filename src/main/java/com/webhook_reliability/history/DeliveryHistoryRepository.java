@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +15,8 @@ import java.util.UUID;
 /**
  * Read/query access for delivery history and dead letters.
  * Filters are optional; only non-null filters are added to the WHERE clause.
+ * Lists are ordered by (created_at DESC, id DESC); pass the previous page's last
+ * row as `after` for keyset pagination. Callers fetch limit+1 rows to detect a next page.
  */
 @Repository
 public class DeliveryHistoryRepository {
@@ -59,7 +62,7 @@ public class DeliveryHistoryRepository {
         this.jdbc = jdbc;
     }
 
-    public List<DeliveryView> findDeliveries(UUID eventId, UUID tenantId, String status, int limit) {
+    public List<DeliveryView> findDeliveries(UUID eventId, UUID tenantId, String status, Cursor after, int limit) {
         List<String> conditions = new ArrayList<>();
         Map<String, Object> params = new HashMap<>();
         if (eventId != null) {
@@ -74,10 +77,15 @@ public class DeliveryHistoryRepository {
             conditions.add("d.status = :status");
             params.put("status", status);
         }
+        if (after != null) {
+            conditions.add("(d.created_at, d.id) < (:afterCreatedAt, :afterId)");
+            params.put("afterCreatedAt", Timestamp.from(after.createdAt()));
+            params.put("afterId", after.id());
+        }
         params.put("limit", limit);
 
         String sql = DELIVERY_SELECT + where(conditions) + """
-             ORDER BY d.created_at DESC
+             ORDER BY d.created_at DESC, d.id DESC
              LIMIT :limit
             """;
 
@@ -94,7 +102,7 @@ public class DeliveryHistoryRepository {
             .optional();
     }
 
-    public List<DeadLetterView> findDeadLetters(UUID tenantId, String reason, int limit) {
+    public List<DeadLetterView> findDeadLetters(UUID tenantId, String reason, Cursor after, int limit) {
         List<String> conditions = new ArrayList<>();
         Map<String, Object> params = new HashMap<>();
         if (tenantId != null) {
@@ -105,6 +113,11 @@ public class DeliveryHistoryRepository {
             conditions.add("dl.reason = :reason");
             params.put("reason", reason);
         }
+        if (after != null) {
+            conditions.add("(dl.created_at, dl.id) < (:afterCreatedAt, :afterId)");
+            params.put("afterCreatedAt", Timestamp.from(after.createdAt()));
+            params.put("afterId", after.id());
+        }
         params.put("limit", limit);
 
         // LEFT JOIN: deserialization dead letters have no event
@@ -113,7 +126,7 @@ public class DeliveryHistoryRepository {
             FROM dead_letters dl
             LEFT JOIN events e ON e.id = dl.event_id
             """ + where(conditions) + """
-             ORDER BY dl.created_at DESC
+             ORDER BY dl.created_at DESC, dl.id DESC
              LIMIT :limit
             """;
 

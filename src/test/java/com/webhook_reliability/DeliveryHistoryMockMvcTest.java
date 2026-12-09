@@ -1,10 +1,13 @@
 package com.webhook_reliability;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -15,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -22,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * MockMvc + Testcontainers tests for the delivery-history review areas:
- * pagination, tenant isolation, retrying delivered events, and double-retry races.
+ * keyset pagination, tenant isolation, retrying delivered events, and double-retry races.
  */
 @AutoConfigureMockMvc
 class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
@@ -41,10 +45,10 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
 
         mvc.perform(get("/api/v1/deliveries"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.length()").value(50));
+            .andExpect(jsonPath("$.items.length()").value(50));
         mvc.perform(get("/api/v1/deliveries?limit=500"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.length()").value(55));
+            .andExpect(jsonPath("$.items.length()").value(55));
     }
 
     @Test
@@ -56,24 +60,123 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
         insertDelivery(newer, "pending", 0);
 
         mvc.perform(get("/api/v1/deliveries?tenantId=" + tenant))
-            .andExpect(jsonPath("$[0].eventId").value(newer.toString()))
-            .andExpect(jsonPath("$[1].eventId").value(older.toString()));
+            .andExpect(jsonPath("$.items[0].eventId").value(newer.toString()))
+            .andExpect(jsonPath("$.items[1].eventId").value(older.toString()));
     }
 
-    /** GAP: there is no offset/cursor, so rows beyond `limit` are unreachable. Documents current behaviour. */
     @Test
-    void offsetAndCursorParamsAreIgnored_noWayToReachPageTwo() throws Exception {
+    void cursorWalksEveryDeliveryExactlyOnce_noGapsNoDuplicates() throws Exception {
         UUID tenant = createTenant();
-        for (int i = 0; i < 3; i++) {
+        List<UUID> expectedNewestFirst = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            UUID event = insertEvent(tenant);
+            insertDelivery(event, "pending", 0);
+            expectedNewestFirst.add(0, event);
+        }
+
+        List<String> seen = new ArrayList<>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            String uri = "/api/v1/deliveries?tenantId=" + tenant + "&limit=3" + (cursor == null ? "" : "&cursor=" + cursor);
+            JsonNode page = json(mvc.perform(get(uri)).andExpect(status().isOk()).andReturn());
+            page.get("items").forEach(i -> seen.add(i.get("eventId").asText()));
+            cursor = page.get("nextCursor").isNull() ? null : page.get("nextCursor").asText();
+            pages++;
+        } while (cursor != null);
+
+        assertThat(pages).isEqualTo(3); // 3 + 3 + 1
+        assertThat(seen).containsExactlyElementsOf(expectedNewestFirst.stream().map(UUID::toString).toList());
+    }
+
+    @Test
+    void lastPageHasNullNextCursor_evenWhenExactlyFull() throws Exception {
+        UUID tenant = createTenant();
+        for (int i = 0; i < 2; i++) {
             insertDelivery(insertEvent(tenant), "pending", 0);
         }
 
-        String page1 = mvc.perform(get("/api/v1/deliveries?limit=2"))
-            .andReturn().getResponse().getContentAsString();
-        String page2 = mvc.perform(get("/api/v1/deliveries?limit=2&offset=2&page=1&cursor=x"))
-            .andReturn().getResponse().getContentAsString();
+        // exactly `limit` rows exist: no further page, so no cursor
+        mvc.perform(get("/api/v1/deliveries?limit=2"))
+            .andExpect(jsonPath("$.items.length()").value(2))
+            .andExpect(jsonPath("$.nextCursor").value(nullValue()));
+        // fewer rows than limit
+        mvc.perform(get("/api/v1/deliveries?limit=10"))
+            .andExpect(jsonPath("$.nextCursor").value(nullValue()));
+    }
 
-        assertThat(page2).isEqualTo(page1);
+    @Test
+    void rowsSharingTheSameCreatedAtArePagedByIdTiebreaker() throws Exception {
+        UUID tenant = createTenant();
+        Instant sameInstant = Instant.parse("2026-01-01T00:00:00.123456Z");
+        for (int i = 0; i < 5; i++) {
+            UUID event = insertEvent(tenant);
+            insertDeliveryAt(event, sameInstant);
+        }
+
+        List<String> seen = new ArrayList<>();
+        String cursor = null;
+        do {
+            String uri = "/api/v1/deliveries?limit=2" + (cursor == null ? "" : "&cursor=" + cursor);
+            JsonNode page = json(mvc.perform(get(uri)).andReturn());
+            page.get("items").forEach(i -> seen.add(i.get("deliveryId").asText()));
+            cursor = page.get("nextCursor").isNull() ? null : page.get("nextCursor").asText();
+        } while (cursor != null);
+
+        assertThat(seen).hasSize(5).doesNotHaveDuplicates();
+        assertThat(seen).isSortedAccordingTo(java.util.Comparator.reverseOrder());
+    }
+
+    @Test
+    void cursorKeepsFiltersAndIgnoresRowsInsertedAfterFirstPage() throws Exception {
+        UUID tenant = createTenant();
+        UUID other = createTenant();
+        for (int i = 0; i < 3; i++) {
+            insertDelivery(insertEvent(tenant), "failed", 15);
+        }
+        insertDelivery(insertEvent(other), "failed", 15);
+
+        JsonNode page1 = json(mvc.perform(get("/api/v1/deliveries?tenantId=" + tenant + "&status=failed&limit=2")).andReturn());
+        String cursor = page1.get("nextCursor").asText();
+
+        // a newer row arrives between page requests: offset paging would shift and repeat a row; keyset must not
+        UUID newest = insertEvent(tenant);
+        insertDelivery(newest, "failed", 15);
+
+        JsonNode page2 = json(mvc.perform(get("/api/v1/deliveries?tenantId=" + tenant + "&status=failed&limit=2&cursor=" + cursor)).andReturn());
+        assertThat(page2.get("items")).hasSize(1);
+        assertThat(page2.get("nextCursor").isNull()).isTrue();
+        assertThat(page2.get("items").get(0).get("eventId").asText()).isNotEqualTo(newest.toString());
+        assertThat(page2.get("items").get(0).get("tenantId").asText()).isEqualTo(tenant.toString());
+    }
+
+    @Test
+    void deadLettersPaginateIncludingEventlessRows() throws Exception {
+        UUID tenant = createTenant();
+        insertDeadLetter(insertEvent(tenant), "MAX_RETRIES_EXCEEDED");
+        insertDeadLetter(null, "DESERIALIZATION");
+        insertDeadLetter(insertEvent(tenant), "TENANT_NOT_FOUND");
+
+        List<String> seen = new ArrayList<>();
+        String cursor = null;
+        do {
+            String uri = "/api/v1/dead-letters?limit=2" + (cursor == null ? "" : "&cursor=" + cursor);
+            JsonNode page = json(mvc.perform(get(uri)).andExpect(status().isOk()).andReturn());
+            page.get("items").forEach(i -> seen.add(i.get("id").asText()));
+            cursor = page.get("nextCursor").isNull() ? null : page.get("nextCursor").asText();
+        } while (cursor != null);
+
+        assertThat(seen).hasSize(3).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void malformedCursorIsRejectedWith400() throws Exception {
+        mvc.perform(get("/api/v1/deliveries?cursor=not-a-cursor")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/dead-letters?cursor=!!!")).andExpect(status().isBadRequest());
+        String noSeparator = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("garbage".getBytes());
+        mvc.perform(get("/api/v1/deliveries?cursor=" + noSeparator))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Invalid cursor"));
     }
 
     @Test
@@ -84,7 +187,7 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
         }
 
         mvc.perform(get("/api/v1/dead-letters?limit=2"))
-            .andExpect(jsonPath("$.length()").value(2));
+            .andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get("/api/v1/dead-letters?limit=0")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/dead-letters?limit=501")).andExpect(status().isBadRequest());
     }
@@ -104,15 +207,15 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
         insertDeadLetter(null, "DESERIALIZATION");
 
         mvc.perform(get("/api/v1/deliveries?tenantId=" + a))
-            .andExpect(jsonPath("$.length()").value(1))
-            .andExpect(jsonPath("$[0].tenantId").value(a.toString()));
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].tenantId").value(a.toString()));
         // eventless (deserialization) dead letters belong to no tenant and must not appear in a tenant view
         mvc.perform(get("/api/v1/dead-letters?tenantId=" + a))
-            .andExpect(jsonPath("$.length()").value(1))
-            .andExpect(jsonPath("$[0].tenantId").value(a.toString()));
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].tenantId").value(a.toString()));
         // event of B queried under tenant A's scope yields nothing
         mvc.perform(get("/api/v1/deliveries?tenantId=" + a + "&eventId=" + eventB))
-            .andExpect(jsonPath("$.length()").value(0));
+            .andExpect(jsonPath("$.items.length()").value(0));
     }
 
     /**
@@ -129,7 +232,7 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
 
         mvc.perform(get("/api/v1/deliveries"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.length()").value(2));
+            .andExpect(jsonPath("$.items.length()").value(2));
     }
 
     /** GAP (security): retry takes no tenant, so any caller who knows an eventId can retry another tenant's delivery. */
@@ -230,6 +333,18 @@ class DeliveryHistoryMockMvcTest extends AbstractIntegrationTest {
     }
 
     // ---------- helpers ----------
+
+    private JsonNode json(MvcResult result) throws Exception {
+        return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private void insertDeliveryAt(UUID eventId, Instant createdAt) {
+        jdbc.sql("""
+            INSERT INTO deliveries (event_id, status, attempt_count, next_retry_at, created_at)
+            VALUES (:e, 'pending', 0, now() + interval '1 hour', :c)
+            """)
+            .param("e", eventId).param("c", java.sql.Timestamp.from(createdAt)).update();
+    }
 
     private String statusOf(UUID eventId) {
         return jdbc.sql("SELECT status FROM deliveries WHERE event_id = :e").param("e", eventId)

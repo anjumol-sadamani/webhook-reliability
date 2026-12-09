@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -24,20 +23,22 @@ public class DeliveryHistoryController {
     }
 
     @GetMapping("/deliveries")
-    public ResponseEntity<List<DeliveryView>> listDeliveries(
+    public ResponseEntity<PageResponse<DeliveryView>> listDeliveries(
             @RequestParam(required = false) UUID eventId,
             @RequestParam(required = false) UUID tenantId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer limit) {
-        return ResponseEntity.ok(service.findDeliveries(eventId, tenantId, status, limit));
+        return ResponseEntity.ok(service.findDeliveries(eventId, tenantId, status, cursor, limit));
     }
 
     @GetMapping("/dead-letters")
-    public ResponseEntity<List<DeadLetterView>> listDeadLetters(
+    public ResponseEntity<PageResponse<DeadLetterView>> listDeadLetters(
             @RequestParam(required = false) UUID tenantId,
             @RequestParam(required = false) String reason,
+            @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer limit) {
-        return ResponseEntity.ok(service.findDeadLetters(tenantId, reason, limit));
+        return ResponseEntity.ok(service.findDeadLetters(tenantId, reason, cursor, limit));
     }
 
     @PostMapping("/deliveries/{eventId}/retry")

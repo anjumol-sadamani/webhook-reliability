@@ -182,7 +182,7 @@ class DeliveryHistoryApiTest extends AbstractIntegrationTest {
             .retrieve()
             .toEntity(String.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        return objectMapper.readTree(response.getBody());
+        return objectMapper.readTree(response.getBody()).get("items");
     }
 
     private void assertBadRequest(String uri) {
