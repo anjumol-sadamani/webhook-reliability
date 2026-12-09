@@ -27,18 +27,26 @@ public class TenantRepository {
         this.jdbc = jdbc;
     }
 
-    public Tenant save(Tenant tenant) {
+    public Tenant save(Tenant tenant, String apiKeyHash) {
         return jdbc.sql("""
-            INSERT INTO tenants (name, idempotency_key_from, idempotency_key_path, webhook_url)
-            VALUES (:name, :idempotencyKeyFrom, :idempotencyKeyPath, :webhookUrl)
+            INSERT INTO tenants (name, idempotency_key_from, idempotency_key_path, webhook_url, api_key_hash)
+            VALUES (:name, :idempotencyKeyFrom, :idempotencyKeyPath, :webhookUrl, :apiKeyHash)
             RETURNING *
             """)
             .param("name", tenant.name())
             .param("idempotencyKeyFrom", tenant.idempotencyKeyFrom().name())
             .param("idempotencyKeyPath", tenant.idempotencyKeyPath())
             .param("webhookUrl", tenant.webhookUrl())
+            .param("apiKeyHash", apiKeyHash)
             .query(ROW_MAPPER)
             .single();
+    }
+
+    public Optional<UUID> findIdByApiKeyHash(String apiKeyHash) {
+        return jdbc.sql("SELECT id FROM tenants WHERE api_key_hash = :apiKeyHash")
+            .param("apiKeyHash", apiKeyHash)
+            .query(UUID.class)
+            .optional();
     }
 
     public Optional<Tenant> findById(UUID id) {

@@ -44,6 +44,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
         restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -108,6 +109,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
             restClient.post()
                 .uri("/api/v1/events/" + tenantId)
+                .header("X-API-Key", apiKeyOf(tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(eventBody)
                 .retrieve()
@@ -156,6 +158,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
         restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()
@@ -202,6 +205,7 @@ class OutboxPublisherTest extends AbstractIntegrationTest {
 
         restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body(eventBody)
             .retrieve()

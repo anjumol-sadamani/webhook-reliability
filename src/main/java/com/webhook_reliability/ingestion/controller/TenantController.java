@@ -28,12 +28,13 @@ public class TenantController {
     public ResponseEntity<CreateTenantResponse> register(
             @Valid @RequestBody CreateTenantRequest request,
             HttpServletRequest httpRequest) {
-        Tenant tenant = tenantService.create(request);
+        TenantService.RegisteredTenant registered = tenantService.create(request);
+        Tenant tenant = registered.tenant();
 
         String baseUrl = getBaseUrl(httpRequest);
         String ingestionUrl = baseUrl + "/api/v1/events/" + tenant.id();
 
-        CreateTenantResponse response = new CreateTenantResponse(tenant.id(), ingestionUrl);
+        CreateTenantResponse response = new CreateTenantResponse(tenant.id(), ingestionUrl, registered.apiKey());
         return ResponseEntity
             .created(URI.create("/api/v1/tenants/" + tenant.id()))
             .body(response);

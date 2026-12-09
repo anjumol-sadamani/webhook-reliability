@@ -50,6 +50,7 @@ class ObservabilityTest extends AbstractIntegrationTest {
 
         ResponseEntity<Void> response = restClient.post()
             .uri("/api/v1/events/" + tenantId)
+            .header("X-API-Key", apiKeyOf(tenantId))
             .contentType(MediaType.APPLICATION_JSON)
             .body("{\"id\": \"corr-1\", \"type\": \"t\"}")
             .retrieve()

@@ -40,6 +40,7 @@ class InvestigationServiceTest {
 
     @Test
     void investigateReturnsDiagnosisForValidDeadLetter() {
+        UUID tenantId = UUID.randomUUID();
         UUID deadLetterId = UUID.randomUUID();
         FailureContext context = new FailureContext(
             deadLetterId,
@@ -58,26 +59,27 @@ class InvestigationServiceTest {
             "Contact tenant"
         );
 
-        when(repository.findById(deadLetterId)).thenReturn(Optional.of(context));
+        when(repository.findByIdAndTenantId(deadLetterId, tenantId)).thenReturn(Optional.of(context));
         when(claudeClient.diagnose(context)).thenReturn(expectedDiagnosis);
 
-        Diagnosis result = service.investigate(deadLetterId);
+        Diagnosis result = service.investigate(tenantId, deadLetterId);
 
         assertThat(result).isEqualTo(expectedDiagnosis);
-        verify(repository).findById(deadLetterId);
+        verify(repository).findByIdAndTenantId(deadLetterId, tenantId);
         verify(claudeClient).diagnose(context);
     }
 
     @Test
     void investigateThrowsWhenDeadLetterNotFound() {
+        UUID tenantId = UUID.randomUUID();
         UUID deadLetterId = UUID.randomUUID();
-        when(repository.findById(deadLetterId)).thenReturn(Optional.empty());
+        when(repository.findByIdAndTenantId(deadLetterId, tenantId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.investigate(deadLetterId))
+        assertThatThrownBy(() -> service.investigate(tenantId, deadLetterId))
             .isInstanceOf(DeadLetterNotFoundException.class)
             .hasMessageContaining(deadLetterId.toString());
 
-        verify(repository).findById(deadLetterId);
+        verify(repository).findByIdAndTenantId(deadLetterId, tenantId);
         verifyNoInteractions(claudeClient);
     }
 }

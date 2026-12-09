@@ -6,10 +6,13 @@ import com.webhook_reliability.common.repository.DeliveryRepository;
 import com.webhook_reliability.ingestion.dto.EventStatusResponse;
 import com.webhook_reliability.ingestion.service.IngestionService;
 import com.webhook_reliability.observability.CorrelationContext;
+import com.webhook_reliability.security.TenantPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,9 +44,14 @@ public class EventController {
 
     @PostMapping("/{tenantId}")
     public ResponseEntity<Void> ingest(
+            @AuthenticationPrincipal TenantPrincipal principal,
             @PathVariable UUID tenantId,
             @RequestHeader HttpHeaders headers,
             @RequestBody String rawBody) {
+        // The API key decides the tenant; the path must agree with it
+        if (!principal.tenantId().equals(tenantId)) {
+            throw new AccessDeniedException("API key does not belong to tenant " + tenantId);
+        }
         Event event = ingestionService.ingest(tenantId, rawBody, headers);
         try (var ignored = CorrelationContext.open(event.id(), tenantId)) {
             log.info("Accepted event {} for tenant {}", event.id(), tenantId);
@@ -54,8 +62,10 @@ public class EventController {
     }
 
     @GetMapping("/{eventId}/status")
-    public ResponseEntity<EventStatusResponse> getStatus(@PathVariable UUID eventId) {
-        Delivery delivery = deliveryRepository.findByEventId(eventId)
+    public ResponseEntity<EventStatusResponse> getStatus(
+            @AuthenticationPrincipal TenantPrincipal principal,
+            @PathVariable UUID eventId) {
+        Delivery delivery = deliveryRepository.findByEventIdAndTenantId(eventId, principal.tenantId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
 
         EventStatusResponse response = new EventStatusResponse(

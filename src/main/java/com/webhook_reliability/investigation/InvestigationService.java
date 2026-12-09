@@ -15,8 +15,8 @@ public class InvestigationService {
         this.claudeClient = claudeClient;
     }
 
-    public Diagnosis investigate(UUID deadLetterId) {
-        FailureContext context = repository.findById(deadLetterId)
+    public Diagnosis investigate(UUID tenantId, UUID deadLetterId) {
+        FailureContext context = repository.findByIdAndTenantId(deadLetterId, tenantId)
             .orElseThrow(() -> new DeadLetterNotFoundException(deadLetterId));
 
         return claudeClient.diagnose(context);
