@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.webhook_reliability.common.entity.DeadLetter;
 import com.webhook_reliability.common.repository.DeadLetterRepository;
 import com.webhook_reliability.delivery.DeliveryMessage;
+import com.webhook_reliability.observability.CorrelationContext;
+import com.webhook_reliability.observability.DeliveryMetrics;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,10 +44,13 @@ public class KafkaErrorHandlerConfig {
 
     private final DeadLetterRepository deadLetterRepository;
     private final ObjectMapper objectMapper;
+    private final DeliveryMetrics metrics;
 
-    public KafkaErrorHandlerConfig(DeadLetterRepository deadLetterRepository, ObjectMapper objectMapper) {
+    public KafkaErrorHandlerConfig(DeadLetterRepository deadLetterRepository, ObjectMapper objectMapper,
+                                   DeliveryMetrics metrics) {
         this.deadLetterRepository = deadLetterRepository;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     @Bean
@@ -81,18 +86,25 @@ public class KafkaErrorHandlerConfig {
         }
 
         // Non-transient error: write to dead_letters and allow commit
-        log.error("Non-transient error processing record at {}:{}:{}, sending to dead_letters: {}",
-            record.topic(), record.partition(), record.offset(), exception.getMessage(), exception);
-
         UUID eventId = extractEventId((ConsumerRecord<String, String>) record);
-        deadLetterRepository.save(DeadLetter.forInfrastructureError(
+        try (var ignored = CorrelationContext.open(eventId, null)) {
+            log.error("Non-transient error processing record at {}:{}:{}, sending to dead_letters: {}",
+                record.topic(), record.partition(), record.offset(), exception.getMessage(), exception);
+            saveInfrastructureDeadLetter((ConsumerRecord<String, String>) record, eventId, exception);
+        }
+    }
+
+    private void saveInfrastructureDeadLetter(ConsumerRecord<String, String> record, UUID eventId, Exception exception) {
+        DeadLetter deadLetter = DeadLetter.forInfrastructureError(
             eventId,
             record.topic(),
             record.partition(),
             record.offset(),
-            (String) record.value(),
+            record.value(),
             exception.getClass().getSimpleName() + ": " + exception.getMessage()
-        ));
+        );
+        deadLetterRepository.save(deadLetter);
+        metrics.deadLettered(deadLetter.reason());
     }
 
     private UUID extractEventId(ConsumerRecord<String, String> record) {

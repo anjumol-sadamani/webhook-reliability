@@ -18,7 +18,7 @@ import java.io.IOException;
 
 /**
  * Every endpoint requires a tenant API key except tenant registration and
- * health/API-docs. The tenant is always derived from the key, never from client input.
+ * health/metrics/API-docs. The tenant is always derived from the key, never from client input.
  */
 @Configuration
 @EnableWebSecurity
@@ -31,7 +31,8 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.POST, "/api/v1/tenants/register").permitAll()
-                .requestMatchers("/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error")
+                // Prometheus scrapers carry no tenant key; restrict /actuator/prometheus at the network level
+                .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error")
                     .permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(new ApiKeyAuthenticationFilter(tenantRepository), UsernamePasswordAuthenticationFilter.class)

@@ -8,6 +8,8 @@ import com.webhook_reliability.common.entity.Tenant;
 import com.webhook_reliability.common.repository.DeadLetterRepository;
 import com.webhook_reliability.common.repository.DeliveryRepository;
 import com.webhook_reliability.common.repository.TenantRepository;
+import com.webhook_reliability.observability.CorrelationContext;
+import com.webhook_reliability.observability.DeliveryMetrics;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,7 @@ public class DeliveryWorker {
     private final DeadLetterRepository deadLetterRepository;
     private final WebhookClient webhookClient;
     private final TransactionTemplate transactionTemplate;
+    private final DeliveryMetrics metrics;
 
     public DeliveryWorker(
             ObjectMapper objectMapper,
@@ -44,13 +47,15 @@ public class DeliveryWorker {
             DeliveryRepository deliveryRepository,
             DeadLetterRepository deadLetterRepository,
             WebhookClient webhookClient,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            DeliveryMetrics metrics) {
         this.objectMapper = objectMapper;
         this.tenantRepository = tenantRepository;
         this.deliveryRepository = deliveryRepository;
         this.deadLetterRepository = deadLetterRepository;
         this.webhookClient = webhookClient;
         this.transactionTemplate = transactionTemplate;
+        this.metrics = metrics;
     }
 
     @KafkaListener(topics = "${outbox.topic}", groupId = "${delivery.consumer-group}")
@@ -60,17 +65,19 @@ public class DeliveryWorker {
             message = objectMapper.readValue(record.value(), DeliveryMessage.class);
         } catch (JsonProcessingException e) {
             // Record to dead_letters per ADR-0001 (commit only after DB write)
-            deadLetterRepository.save(DeadLetter.forDeserialization(
+            DeadLetter deadLetter = DeadLetter.forDeserialization(
                 record.topic(), record.partition(), record.offset(),
                 record.value(), e.getMessage()
-            ));
+            );
+            deadLetterRepository.save(deadLetter);
+            metrics.deadLettered(deadLetter.reason());
             log.error("Dead-lettered unparseable message at {}:{}:{}",
                 record.topic(), record.partition(), record.offset(), e);
             ack.acknowledge();
             return;
         }
 
-        try {
+        try (var ignored = CorrelationContext.open(message.eventId(), message.tenantId())) {
             processDelivery(message, record);
         } catch (Exception e) {
             log.error("Failed to process delivery for event {}: {}", message.eventId(), e.getMessage(), e);
@@ -90,9 +97,11 @@ public class DeliveryWorker {
         // Look up tenant to get webhook URL
         Optional<Tenant> tenantOpt = tenantRepository.findById(tenantId);
         if (tenantOpt.isEmpty()) {
-            deadLetterRepository.save(DeadLetter.forTenantNotFound(
+            DeadLetter deadLetter = DeadLetter.forTenantNotFound(
                 eventId, record.topic(), record.partition(), record.offset()
-            ));
+            );
+            deadLetterRepository.save(deadLetter);
+            metrics.deadLettered(deadLetter.reason());
             log.error("Tenant {} not found for event {}, dead-lettered", tenantId, eventId);
             return;
         }
@@ -115,11 +124,11 @@ public class DeliveryWorker {
         }
 
         // Attempt delivery
-        DeliveryResult result = webhookClient.send(
+        DeliveryResult result = metrics.recordAttempt(() -> webhookClient.send(
             tenant.webhookUrl(),
             eventId,  // webhook-id header for tenant idempotency
             message.body()
-        );
+        ));
 
         // Update delivery status based on result
         if (result.success()) {
@@ -135,16 +144,19 @@ public class DeliveryWorker {
 
         if (nextAttempt >= BackoffCalculator.MAX_ATTEMPTS) {
             // Atomically record to dead_letters and mark delivery as failed
+            DeadLetter deadLetter = DeadLetter.forMaxRetries(
+                delivery.eventId(), nextAttempt, result.statusCode(), result.error()
+            );
             transactionTemplate.executeWithoutResult(status -> {
-                deadLetterRepository.save(DeadLetter.forMaxRetries(
-                    delivery.eventId(), nextAttempt, result.statusCode(), result.error()
-                ));
+                deadLetterRepository.save(deadLetter);
                 deliveryRepository.markFailed(delivery.id());
             });
+            metrics.deadLettered(deadLetter.reason());
             log.warn("Event {} failed after {} attempts, see dead_letters", delivery.eventId(), nextAttempt);
         } else {
             var nextRetryAt = BackoffCalculator.nextRetryAt(nextAttempt);
             deliveryRepository.scheduleRetry(delivery.id(), nextRetryAt, result.statusCode(), result.error());
+            metrics.retryScheduled();
             log.info("Event {} scheduled for retry {} at {}", delivery.eventId(), nextAttempt, nextRetryAt);
         }
     }

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.webhook_reliability.common.entity.Event;
 import com.webhook_reliability.common.repository.EventRepository;
 import com.webhook_reliability.delivery.DeliveryMessage;
+import com.webhook_reliability.observability.CorrelationContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -53,7 +54,7 @@ public class OutboxPublisher {
         List<Event> events = eventRepository.findUnpublished(batchSize);
 
         for (Event event : events) {
-            try {
+            try (var ignored = CorrelationContext.open(event.id(), event.tenantId())) {
                 String messageValue = serializeMessage(event);
                 kafkaTemplate.send(topic, event.tenantId().toString(), messageValue)
                     .get();  // Wait for ack
