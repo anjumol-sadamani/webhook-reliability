@@ -51,6 +51,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.flyway.baseline-version", () -> "0");
         // Disable scheduled outbox publisher to prevent race conditions in tests
         registry.add("outbox.enabled", () -> "false");
+        // Same for the retry scheduler: tests invoke it directly
+        registry.add("retry.poll-interval-ms", () -> "3600000");
         // Start from earliest offset so tests don't miss messages
         registry.add("spring.kafka.consumer.auto-offset-reset", () -> "earliest");
     }

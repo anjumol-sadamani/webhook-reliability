@@ -1,6 +1,7 @@
 package com.webhook_reliability.common.repository;
 
 import com.webhook_reliability.common.entity.Delivery;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -28,17 +29,22 @@ public class DeliveryRepository {
         rs.getTimestamp("updated_at").toInstant()
     );
 
-    public DeliveryRepository(JdbcClient jdbc) {
+    /** How long a delivery stays hidden from the RetryScheduler once someone is working on it. */
+    private final long claimLeaseMs;
+
+    public DeliveryRepository(JdbcClient jdbc, @Value("${retry.claim-lease-ms}") long claimLeaseMs) {
         this.jdbc = jdbc;
+        this.claimLeaseMs = claimLeaseMs;
     }
 
     public Delivery save(Delivery delivery) {
         return jdbc.sql("""
-            INSERT INTO deliveries (event_id)
-            VALUES (:eventId)
+            INSERT INTO deliveries (event_id, next_retry_at)
+            VALUES (:eventId, now() + :leaseMs * interval '1 millisecond')
             RETURNING *
             """)
             .param("eventId", delivery.eventId())
+            .param("leaseMs", claimLeaseMs)
             .query(ROW_MAPPER)
             .single();
     }
@@ -62,14 +68,27 @@ public class DeliveryRepository {
             .optional();
     }
 
-    public List<Delivery> findDue(int limit) {
+    /**
+     * Claims due deliveries by pushing next_retry_at forward by the lease, in one atomic statement.
+     * Concurrent schedulers skip each other's locked rows, and later polls do not see claimed rows.
+     * The DeliveryWorker's outcome overwrites next_retry_at; if no outcome arrives (publish failed,
+     * message lost) the delivery becomes due again when the lease expires.
+     */
+    public List<Delivery> claimDue(int limit) {
         return jdbc.sql("""
-            SELECT * FROM deliveries
-            WHERE status = 'pending' AND next_retry_at <= now()
-            ORDER BY next_retry_at
-            LIMIT :limit
-            FOR UPDATE SKIP LOCKED
+            UPDATE deliveries
+            SET next_retry_at = now() + :leaseMs * interval '1 millisecond',
+                updated_at = now()
+            WHERE id IN (
+                SELECT id FROM deliveries
+                WHERE status = 'pending' AND next_retry_at <= now()
+                ORDER BY next_retry_at
+                LIMIT :limit
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING *
             """)
+            .param("leaseMs", claimLeaseMs)
             .param("limit", limit)
             .query(ROW_MAPPER)
             .list();
