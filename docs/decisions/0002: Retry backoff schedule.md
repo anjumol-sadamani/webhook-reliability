@@ -16,9 +16,9 @@ retries synchronizing into bursts:
 
 30s → 1m → 2m → 4m → 8m → 16m → 32m → 1h → 1h → 1h ...
 
-Maximum 15 attempts. After the 15th failed attempt (roughly 24 hours
-after first failure, given the cap), the row is marked `dead_lettered`
-instead of scheduled for another retry.
+Maximum 15 attempts. After the 15th failed attempt (roughly 8 hours
+after first failure, before jitter), the delivery is marked `failed` and
+recorded in `dead_letters` instead of scheduled for another retry.
 
 Additionally, on each scheduler poll:
 - **Batch limit**: pull a capped number of due rows per poll, not every
@@ -30,7 +30,7 @@ Additionally, on each scheduler poll:
   successful delivery.
 
 ## Consequences
-A tenant outage produces a predictable, bounded retry window (~24
+A tenant outage produces a predictable, bounded retry window (~8
 hours) rather than retrying indefinitely. Jitter and the batch limit
 prevent a recovering endpoint from being hit with every accumulated
 retry at once. Tenant-level backpressure means one consistently-failing
