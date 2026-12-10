@@ -27,8 +27,9 @@ import java.util.Optional;
  * next_retry_at has passed, then re-publishes them to Kafka for the
  * DeliveryWorker to attempt again.
  *
- * Uses SELECT ... FOR UPDATE SKIP LOCKED for safe concurrent execution
- * across multiple application instances.
+ * Each due delivery is claimed (next_retry_at pushed forward under
+ * FOR UPDATE SKIP LOCKED) before publishing, so neither another instance nor the
+ * next poll picks it up again while the DeliveryWorker has not reported an outcome.
  */
 @Service
 public class RetryScheduler {
@@ -65,13 +66,13 @@ public class RetryScheduler {
 
     @Scheduled(fixedDelayString = "${retry.poll-interval-ms}")
     public void retryFailedDeliveries() {
-        List<Delivery> dueDeliveries = deliveryRepository.findDue(batchSize);
+        List<Delivery> dueDeliveries = deliveryRepository.claimDue(batchSize);
 
         for (Delivery delivery : dueDeliveries) {
             try (var ignored = CorrelationContext.open(delivery.eventId(), null)) {
                 republishDelivery(delivery);
             } catch (Exception e) {
-                log.warn("Failed to republish delivery {} for event {}, will retry on next poll",
+                log.warn("Failed to republish delivery {} for event {}, will retry when its claim expires",
                     delivery.id(), delivery.eventId(), e);
             }
         }

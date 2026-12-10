@@ -49,7 +49,7 @@ Webhook reliability system delivering events from producers to tenant webhook en
 ### Key Patterns
 
 - **Outbox pattern**: Events stored in DB first, separate publisher avoids dual-write problem
-- **Concurrency**: `SELECT ... FOR UPDATE SKIP LOCKED` allows multiple publisher instances
+- **Concurrency**: `FOR UPDATE SKIP LOCKED` allows multiple instances. The publisher holds the locks in a transaction until events are marked published; the retry scheduler claims rows by pushing `next_retry_at` forward before publishing
 - **Data access**: JdbcClient (not JPA) for performance - see ADR-0003
 - **Idempotency**: Tenant-provided event ID (from body/header) + platform-generated UUID (`webhook-id`)
 
@@ -66,8 +66,10 @@ Key properties in `application.properties`:
 - `outbox.poll-interval-ms` - Publisher polling interval (default: 1000ms)
 - `outbox.batch-size` - Events per batch (default: 100)
 - `outbox.topic` - Kafka topic name
+- `outbox.send-timeout-ms` - Max wait for a Kafka ack (default: 10000ms)
 - `retry.poll-interval-ms` - Retry scheduler polling interval (default: 5000ms)
 - `retry.batch-size` - Retries per batch (default: 100)
+- `retry.claim-lease-ms` - How long an in-progress delivery is hidden from the retry scheduler (default: 300000ms)
 
 ## Observability
 
