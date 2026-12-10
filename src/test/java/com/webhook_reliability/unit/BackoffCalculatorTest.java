@@ -19,14 +19,14 @@ class BackoffCalculatorTest {
 
     @ParameterizedTest
     @CsvSource({
-        "0, 30",      // attempt 0 -> 30s base
-        "1, 60",      // attempt 1 -> 1m base
-        "2, 120",     // attempt 2 -> 2m base
-        "3, 240",     // attempt 3 -> 4m base
-        "4, 480",     // attempt 4 -> 8m base
-        "5, 960",     // attempt 5 -> 16m base
-        "6, 1920",    // attempt 6 -> 32m base
-        "7, 3600",    // attempt 7 -> 1h base (capped)
+        "1, 30",      // first failure -> 30s base
+        "2, 60",
+        "3, 120",
+        "4, 240",
+        "5, 480",
+        "6, 960",
+        "7, 1920",
+        "8, 3600",    // 1h base (capped)
     })
     void nextRetryAtReturnsDelayWithinJitterRange(int attemptCount, long baseDelaySeconds) {
         Instant before = Instant.now();
@@ -39,6 +39,20 @@ class BackoffCalculatorTest {
         // nextRetry should be between (before + minDelay) and (after + maxDelay)
         assertThat(nextRetry).isAfterOrEqualTo(before.plus(minDelay));
         assertThat(nextRetry).isBeforeOrEqualTo(after.plus(maxDelay));
+    }
+
+    @Test
+    void fullScheduleSpansAboutEightHours() {
+        Duration total = Duration.ZERO;
+        // a wait follows every failed attempt except the last, which dead-letters
+        for (int attempt = 1; attempt < BackoffCalculator.MAX_ATTEMPTS; attempt++) {
+            total = total.plus(Duration.between(Instant.now(), BackoffCalculator.nextRetryAt(attempt)));
+        }
+
+        Duration base = Duration.ofSeconds(29_010); // 8h 3m 30s
+        assertThat(total).isBetween(
+            base.multipliedBy(8).dividedBy(10).minusSeconds(1),
+            base.multipliedBy(12).dividedBy(10).plusSeconds(1));
     }
 
     @Test
@@ -82,7 +96,7 @@ class BackoffCalculatorTest {
         Instant[] results = new Instant[sampleSize];
 
         for (int i = 0; i < sampleSize; i++) {
-            results[i] = BackoffCalculator.nextRetryAt(0);
+            results[i] = BackoffCalculator.nextRetryAt(1);
         }
 
         // Count unique values - with jitter we should have more than 1
