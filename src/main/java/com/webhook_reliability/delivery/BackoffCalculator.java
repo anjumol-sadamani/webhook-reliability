@@ -9,7 +9,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *
  * Schedule: 30s → 1m → 2m → 4m → 8m → 16m → 32m → 1h (capped)
  * Jitter: ±20%
- * Max attempts: 15
+ * Max attempts: 15, i.e. 14 waits totalling about 8 hours before jitter
  */
 public final class BackoffCalculator {
 
@@ -30,13 +30,13 @@ public final class BackoffCalculator {
     }
 
     /**
-     * Calculate the next retry time based on the current attempt count.
+     * Calculate the next retry time after a failed attempt.
      *
-     * @param attemptCount the number of attempts already made (0-based before first attempt)
+     * @param attemptCount the number of attempts already made, starting at 1 after the first failure
      * @return the instant when the next retry should occur
      */
     public static Instant nextRetryAt(int attemptCount) {
-        int index = Math.min(attemptCount, DELAYS.length - 1);
+        int index = Math.clamp(attemptCount - 1, 0, DELAYS.length - 1);
         Duration baseDelay = DELAYS[index];
         Duration jitteredDelay = applyJitter(baseDelay);
         return Instant.now().plus(jitteredDelay);
